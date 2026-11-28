@@ -16,6 +16,7 @@
 // can't declare a namespace, so it imports that one.
 using FeatureTracker.Api;
 using FeatureTracker.Api.Data;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 // ---------- 1. Build: register services ----------
@@ -57,9 +58,70 @@ builder.Services
     .AddHealthChecks()
     .AddDbContextCheck<AppDbContext>();
 
-// (M3 adds auth here.)
+// ---------- Identity: users and passwords (M3) ----------
+// AddIdentityCore registers Identity's services for AppUser: UserManager
+// (create, find and update users; hash and check passwords) without any UI
+// or cookie setup. The options set the rules:
+builder.Services
+    .AddIdentityCore<AppUser>(options =>
+    {
+        // U1: one account per email. Identity compares emails normalized
+        // (upper-cased), so "Ann@x.com" and "ann@X.COM" are the same.
+        options.User.RequireUniqueEmail = true;
+
+        // U1: at least 8 characters, and no composition rules. Current NIST
+        // guidance (SP 800-63B): length beats "must contain a symbol".
+        // Identity's defaults require a digit, upper, lower and a symbol.
+        options.Password.RequiredLength = 8;
+        options.Password.RequireDigit = false;
+        options.Password.RequireLowercase = false;
+        options.Password.RequireUppercase = false;
+        options.Password.RequireNonAlphanumeric = false;
+        options.Password.RequiredUniqueChars = 1;
+
+        // U8, decision C: 5 wrong passwords in a row lock the account for
+        // 5 minutes. Short on purpose, so nobody can lock a real user out
+        // for long. The demo account opts out (LockoutEnabled = false on
+        // that user, set by seed-demo).
+        options.Lockout.AllowedForNewUsers = true;
+        options.Lockout.MaxFailedAccessAttempts = 5;
+        options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(5);
+    })
+    // Store users in our database through EF Core (asp_net_users and
+    // friends, which IdentityDbContext adds to AppDbContext).
+    .AddEntityFrameworkStores<AppDbContext>()
+    // SignInManager and the token providers our own endpoints use: the same
+    // services MapIdentityApi uses inside (decision A), without its routes.
+    .AddApiEndpoints();
+
+// ---------- Authentication: who is this? ----------
+// Bearer tokens: the phone sends `Authorization: Bearer <token>` with each
+// request, and this handler turns a valid token back into the user's
+// identity (a ClaimsPrincipal: "who"). The tokens are encrypted with
+// ASP.NET Core's Data Protection keys, so the phone can't read them, only
+// send them back. IdentityConstants.BearerScheme is Identity's name for it.
+builder.Services
+    .AddAuthentication(IdentityConstants.BearerScheme)
+    .AddBearerToken(IdentityConstants.BearerScheme, options =>
+    {
+        // U6: Identity's defaults, written out so they're visible here.
+        options.BearerTokenExpiration = TimeSpan.FromHours(1);
+        options.RefreshTokenExpiration = TimeSpan.FromDays(14);
+    });
+
+// Authorization: "is this endpoint allowed for this user?". Endpoints that
+// need a signed-in user say so with .RequireAuthorization(). Finer rules
+// (admin, demo) are Jonathan's functions in Permissions.cs, called inside
+// endpoints with the user loaded from the database (U7).
+builder.Services.AddAuthorization();
 
 var app = builder.Build();
+
+// Middleware: runs for every request, in this order, before the endpoint.
+// UseAuthentication reads the bearer token (if any) and sets HttpContext.User.
+// UseAuthorization then enforces .RequireAuthorization() on endpoints.
+app.UseAuthentication();
+app.UseAuthorization();
 
 // ---------- 2. Handle requests: endpoints ----------
 
