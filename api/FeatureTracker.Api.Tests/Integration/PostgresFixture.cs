@@ -42,6 +42,12 @@ public sealed class PostgresFixture : IAsyncLifetime
         _factory ?? throw new InvalidOperationException(
             "The Postgres test container didn't start. Is Docker running? See the first error in the test output.");
 
+    /// <summary>
+    /// The container's connection string, for tests that need their own
+    /// <see cref="ApiFactory"/> on the same database (a fake clock, M3).
+    /// </summary>
+    public string ConnectionString => _container.GetConnectionString();
+
     public async Task InitializeAsync()
     {
         // Pulls the image if needed (only the first time on a machine), starts

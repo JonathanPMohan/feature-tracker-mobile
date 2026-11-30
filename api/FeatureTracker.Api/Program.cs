@@ -14,7 +14,11 @@
 
 // ApiInfo lives in the FeatureTracker.Api namespace (ApiInfo.cs). This file
 // can't declare a namespace, so it imports that one.
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using FeatureTracker.Api;
+using FeatureTracker.Api.Auth;
+using FeatureTracker.Api.Commands;
 using FeatureTracker.Api.Data;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -115,7 +119,25 @@ builder.Services
 // endpoints with the user loaded from the database (U7).
 builder.Services.AddAuthorization();
 
+// CurrentUser (step 1 of every endpoint, U7) needs the current request,
+// which IHttpContextAccessor provides. Scoped: one per request.
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<CurrentUser>();
+
+// JSON: send enums as camelCase strings ("user", "admin") instead of
+// numbers (0, 1). The phone and the database then use the same words.
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)));
+
 var app = builder.Build();
+
+// Terminal commands (U15, U16): `dotnet run -- make-admin <email>` or
+// `-- seed-demo` run the command and exit, without starting the server.
+// `is { } exitCode` means "a command ran, and here's its exit code".
+if (await CommandLine.TryRunAsync(args, app.Services, Console.Out) is { } exitCode)
+{
+    return exitCode;
+}
 
 // Middleware: runs for every request, in this order, before the endpoint.
 // UseAuthentication reads the bearer token (if any) and sets HttpContext.User.
@@ -142,8 +164,16 @@ app.MapGet("/", () => new ApiInfo("Feature Tracker API"));
 // this endpoint is public (B9). The details go to the server's log instead.
 app.MapHealthChecks("/health");
 
+// M3: /auth/register, /auth/login, /auth/refresh, /auth/demo and GET /me.
+app.MapAuthEndpoints();
+app.MapMeEndpoint();
+
 // Start the web server and block until it's stopped (Ctrl+C). The address
 // comes from Properties/launchSettings.json in development: 0.0.0.0:5080,
 // meaning every network interface, not only localhost, so the phone on your
 // Wi-Fi can reach it (B14).
 app.Run();
+
+// Program.cs returns an exit code (the commands above need one), so the
+// normal path returns 0 when the server stops.
+return 0;

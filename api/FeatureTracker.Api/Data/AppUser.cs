@@ -30,11 +30,7 @@ public class AppUser : IdentityUser
     /// </summary>
     public string DisplayName { get; set; } = "";
 
-    // TODO (Jonathan, M3 step 2): your two fields go here.
-    //   - Role: decision B, a C# enum stored as text. Declare the enum too
-    //     (one value per role, U9), in its own file in Data/.
-    //   - IsDemo: true only for the demo account.
-    // Only the properties for now. Their defaults, the database rules
-    // (U10, U12, U13), the enum-to-text conversion and the unique email
-    // (U1) go in AppUserConfiguration, in step 3.
+    public UserRole Role { get; set; } = UserRole.User;
+
+    public bool IsDemo { get; set; }
 }

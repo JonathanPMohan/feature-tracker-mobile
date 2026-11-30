@@ -32,6 +32,7 @@ Each rule is tested. **Server** means it holds even when someone skips the app a
 | U11 | **Server:** no request can set `role` or `is_demo`: not register, and not anything later. Sending `"role": "admin"` to register creates a normal user. (R3, mass assignment) |
 | U12 | **Database:** any other role value is rejected, even from SQL that bypasses the API. (R4)                                                                                    |
 | U13 | **Database:** the demo account can never have `role = 'admin'`: not by insert, update, or the `make-admin` command. (R5)                                                     |
+| U13a | **Database:** there is at most one demo account. `/auth/demo` signs into "the" demo account; with two, it couldn't know which. *(Added during phase 3, when a test leaked a second demo row; accepted by Jonathan: a partial unique index.)* |
 | U14 | Any non-demo account can become an admin. Don't over-constrain. (R6)                                                                                                         |
 
 ### Commands
@@ -84,7 +85,7 @@ Identity's bearer tokens aren't JWTs: they're encrypted with ASP.NET Core's **Da
 
 ### 🧑 Your pieces
 
-**Order of work, as in your old M3 step 6:** I write everything first. Your parts throw `NotImplementedException` or are marked `// TODO (Jonathan)`, so the tests that need them fail until you fill them in.
+**Order of work (changed during M3):** the plan was "Claude writes everything first", but C# won't compile code that reads `user.Role` before `Role` exists, and a migration made before your configuration would store the enum as a number. So it ran in phases: (1) Claude: Identity's setup; (2) you: `AddIdentity`, then the bare properties; (3) Claude: everything else, proven on a throwaway copy with stand-ins for your parts (deleted afterwards); (4) you: configuration, `AddUserRules`, `CanBecomeAdmin`. Your parts throw `NotImplementedException` or are marked `// TODO (Jonathan)`, so their tests fail until you fill them in.
 
 1. **Identity's tables first:** once my code is in, run `dotnet ef migrations add AddIdentity --project api/FeatureTracker.Api --output-dir Data/Migrations`. Read it with me: it's Identity's whole schema, generated from `IdentityDbContext`.
 2. **`Role` and `IsDemo` on `AppUser`.** Your type for `Role` is decision B.
@@ -94,6 +95,7 @@ Identity's bearer tokens aren't JWTs: they're encrypted with ASP.NET Core's **Da
    - `builder.ToTable(t => t.HasCheckConstraint("name", "SQL condition"))`: a CHECK. The condition is raw SQL, and the column names are snake_case.
    - `builder.HasIndex(u => u.NormalizedEmail).IsUnique()`: U1's database half. Identity already defines an index on that column (non-unique); this makes the same index unique.
    - `.HasConversion(...)`: decision B's enum-to-text conversion, so the column holds `'user'`/`'admin'`, not a number.
+   - `builder.HasIndex(...).IsUnique().HasFilter("SQL condition")`: a *partial* unique index, unique only for rows matching the condition. That's U13a's tool.
 4. **Your migration:** `dotnet ef migrations add AddUserRules ...`, then read the SQL it will run with `dotnet ef migrations script AddIdentity AddUserRules --project api/FeatureTracker.Api`. Check your CHECKs are there before applying.
 5. **`CanBecomeAdmin`** in `Permissions.cs`, a plain function of its input, like your old one:
 

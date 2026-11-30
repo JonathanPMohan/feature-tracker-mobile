@@ -1,0 +1,120 @@
+using FeatureTracker.Api.Commands;
+using FeatureTracker.Api.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using static FeatureTracker.Api.Tests.Integration.AuthHelpers;
+
+namespace FeatureTracker.Api.Tests.Integration;
+
+// make-admin (U15) and seed-demo (U16), called the way Program.cs calls
+// them, with a StringWriter catching what they print to the terminal.
+[Collection(PostgresCollection.Name)]
+public sealed class CommandTests(PostgresFixture fixture)
+{
+    private IServiceProvider Services => fixture.Factory.Services;
+
+    private async Task<UserRole> RoleOfAsync(string email)
+    {
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        return await db.Users.Where(u => u.Email == email).Select(u => u.Role).SingleAsync();
+    }
+
+    private async Task<string> RegisterUserAsync()
+    {
+        var email = UniqueEmail();
+        using var client = fixture.Factory.CreateClient();
+        await RegisterAsync(client, email);
+        return email;
+    }
+
+    [Fact]
+    public async Task Make_admin_promotes_a_normal_user() // U15, U14
+    {
+        var email = await RegisterUserAsync();
+        var output = new StringWriter();
+
+        var exitCode = await CommandLine.MakeAdminAsync(Services, email, output);
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("is now an admin", output.ToString());
+        Assert.Equal(UserRole.Admin, await RoleOfAsync(email));
+    }
+
+    [Fact]
+    public async Task Make_admin_on_an_admin_changes_nothing() // U15
+    {
+        var email = await RegisterUserAsync();
+        await CommandLine.MakeAdminAsync(Services, email, TextWriter.Null);
+        var output = new StringWriter();
+
+        var exitCode = await CommandLine.MakeAdminAsync(Services, email, output);
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("already an admin", output.ToString());
+    }
+
+    [Fact]
+    public async Task Make_admin_refuses_the_demo_account() // U15, U13
+    {
+        await CommandLine.SeedDemoAsync(Services, TextWriter.Null);
+        var output = new StringWriter();
+
+        var exitCode = await CommandLine.MakeAdminAsync(Services, CommandLine.DemoEmail, output);
+
+        // Refused by CanBecomeAdmin, before the database would refuse too.
+        Assert.Equal(1, exitCode);
+        Assert.Contains("never be an admin", output.ToString());
+        Assert.Equal(UserRole.User, await RoleOfAsync(CommandLine.DemoEmail));
+    }
+
+    [Fact]
+    public async Task Make_admin_reports_an_unknown_email() // U15
+    {
+        var output = new StringWriter();
+
+        var exitCode = await CommandLine.MakeAdminAsync(Services, UniqueEmail(), output);
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("No account", output.ToString());
+    }
+
+    [Fact]
+    public async Task Seed_demo_twice_leaves_exactly_one_demo_account() // U16
+    {
+        await CommandLine.SeedDemoAsync(Services, TextWriter.Null);
+        var output = new StringWriter();
+
+        var exitCode = await CommandLine.SeedDemoAsync(Services, output);
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("already exists", output.ToString());
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.Equal(1, await db.Users.CountAsync(u => u.IsDemo));
+    }
+
+    // Each row is a command line, split on spaces into args. (Attributes
+    // only accept constants, so a string[] can't be an InlineData value.)
+    [Theory]
+    [InlineData("make-admin")]                 // missing the email
+    [InlineData("make-admin a@example.com b")] // one too many
+    [InlineData("seed-demo extra")]
+    public async Task A_command_with_the_wrong_arguments_shows_usage(string commandLine)
+    {
+        var args = commandLine.Split(' ');
+        var output = new StringWriter();
+
+        var exitCode = await CommandLine.TryRunAsync(args, Services, output);
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("Usage", output.ToString());
+    }
+
+    [Fact]
+    public async Task No_command_means_start_the_server()
+    {
+        // null tells Program.cs "not a command": carry on and app.Run().
+        Assert.Null(await CommandLine.TryRunAsync([], Services, TextWriter.Null));
+    }
+}

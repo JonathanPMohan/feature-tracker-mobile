@@ -10,6 +10,7 @@
 import { StyleSheet, Text, View } from "react-native";
 
 import { ApiStatus } from "@/components/ApiStatus";
+import { AuthStatus } from "@/components/AuthStatus";
 
 // A route file's default export is the screen, as in Next.js.
 export default function HomeScreen() {
@@ -24,6 +25,8 @@ export default function HomeScreen() {
       <Text style={styles.subtitle}>Feature requests, on your phone.</Text>
       {/* M2: can the phone reach the API? */}
       <ApiStatus />
+      {/* M3: who's signed in, with Sign in / Sign out */}
+      <AuthStatus />
     </View>
   );
 }

@@ -50,6 +50,13 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
         // entity keeps this method short as M4 adds tables.
         builder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
 
+        // DisplayName (Claude's field): at most 50 characters in the
+        // database too, matching U1's input rule. Your old D3 put text
+        // limits in the database, so a bug in validation can't store more.
+        builder.Entity<AppUser>()
+            .Property(u => u.DisplayName)
+            .HasMaxLength(Auth.RegisterValidation.DisplayNameMaxLength);
+
         // snake_case for names someone chose explicitly (decision C).
         // The naming convention (Program.cs) only renames names nobody
         // chose, which covers every column. But Identity names its tables
