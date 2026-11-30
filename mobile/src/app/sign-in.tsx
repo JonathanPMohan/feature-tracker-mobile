@@ -2,10 +2,11 @@
 
 import { Link, router } from "expo-router";
 import { useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text } from "react-native";
 
 import { useAuth } from "@/auth/AuthContext";
 import { FormField } from "@/components/FormField";
+import { FormScreen } from "@/components/FormScreen";
 
 export default function SignInScreen() {
   const { signIn, signInAsDemo, state } = useAuth();
@@ -39,9 +40,9 @@ export default function SignInScreen() {
   }
 
   return (
-    // keyboardShouldPersistTaps: a tap on a button while the keyboard is up
-    // presses the button instead of just closing the keyboard.
-    <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+    // FormScreen keeps the fields below iOS 26's glass header and above the
+    // keyboard (see its comments: a bug found on the iPhone).
+    <FormScreen>
       <FormField
         label="Email"
         value={email}
@@ -91,12 +92,11 @@ export default function SignInScreen() {
       <Link href="/sign-up" style={styles.link}>
         No account yet? Sign up
       </Link>
-    </ScrollView>
+    </FormScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 24, gap: 16 },
   message: { color: "#b42318", fontSize: 14 },
   button: { backgroundColor: "#208AEF", borderRadius: 8, paddingVertical: 14, alignItems: "center" },
   buttonText: { color: "#fff", fontSize: 16, fontWeight: "600" },

@@ -2,10 +2,11 @@
 
 import { router } from "expo-router";
 import { useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text } from "react-native";
 
 import { useAuth } from "@/auth/AuthContext";
 import { FormField } from "@/components/FormField";
+import { FormScreen } from "@/components/FormScreen";
 
 export default function SignUpScreen() {
   const { signUp } = useAuth();
@@ -36,7 +37,8 @@ export default function SignUpScreen() {
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+    // FormScreen: below the glass header, above the keyboard (see its comments).
+    <FormScreen>
       <FormField
         label="Display name"
         value={displayName}
@@ -81,12 +83,11 @@ export default function SignUpScreen() {
       >
         {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Create account</Text>}
       </Pressable>
-    </ScrollView>
+    </FormScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 24, gap: 16 },
   message: { color: "#b42318", fontSize: 14 },
   button: { backgroundColor: "#208AEF", borderRadius: 8, paddingVertical: 14, alignItems: "center" },
   buttonText: { color: "#fff", fontSize: 16, fontWeight: "600" },
