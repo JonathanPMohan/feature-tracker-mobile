@@ -116,8 +116,18 @@ public static class CommandLine
         // The demo's email belongs to an ordinary account: someone registered
         // it before registration reserved it. A person has to decide what
         // happens to that account, so stop with a clear message.
-        if (await users.FindByEmailAsync(DemoEmail) is not null)
+        if (await users.FindByEmailAsync(DemoEmail) is { } existing)
         {
+            // Another seed-demo run may have created the demo between the
+            // check above and this one. Then it's the demo, not an ordinary
+            // account: same result as finding it the first time. (A flaky
+            // test caught this race, about 1 run in 4.)
+            if (existing.IsDemo)
+            {
+                await output.WriteLineAsync("The demo account already exists. Nothing changed.");
+                return 0;
+            }
+
             await output.WriteLineAsync(
                 $"An ordinary account already uses {DemoEmail}, so the demo account can't be created. Delete or rename that account first.");
             return 1;
