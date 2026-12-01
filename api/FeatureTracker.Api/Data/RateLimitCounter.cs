@@ -11,7 +11,8 @@ public class RateLimitCounter
     /// <summary>sign_up, submit, vote, comment or demo_sign_in (D11).</summary>
     public string Action { get; set; } = "";
 
-    public int Count { get; set; }
+    /// <summary>Starts at 1: a counter exists because something happened (D11).</summary>
+    public int Count { get; set; } = 1;
 
     /// <summary>When the current window started (D8).</summary>
     public DateTimeOffset WindowStart { get; set; }

@@ -174,8 +174,9 @@ public static class CommandLine
         if (!lockout.Succeeded)
         {
             // A racing run may have switched it off first, changing the
-            // row under us. Look again before calling it a failure.
-            return await EnsureDemoReadyAsync(services, output);
+            // row under us. Look again before calling it a failure. This run
+            // DID create the demo, so the message must say so.
+            return await EnsureDemoReadyAsync(services, output, createdByThisRun: true);
         }
 
         await output.WriteLineAsync($"Created the demo account ({DemoEmail}).");
@@ -191,8 +192,16 @@ public static class CommandLine
     /// A fresh scope, so a fresh AppDbContext: after a failed insert, the
     /// caller's context still holds the unsaved demo, and saving anything
     /// through it would try that insert again.
+    /// <para>
+    /// <paramref name="createdByThisRun"/>: true when this run inserted the
+    /// demo and only its lockout step needed a second look, so the message
+    /// says "Created", not "already exists" (/code-review on PR #6).
+    /// <c>internal</c> so the tests can check that message directly; the
+    /// race that leads here can't be produced on demand.
+    /// </para>
     /// </remarks>
-    private static async Task<int> EnsureDemoReadyAsync(IServiceProvider services, TextWriter output)
+    internal static async Task<int> EnsureDemoReadyAsync(
+        IServiceProvider services, TextWriter output, bool createdByThisRun = false)
     {
         using var scope = services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
@@ -207,7 +216,9 @@ public static class CommandLine
 
         if (!demo.LockoutEnabled)
         {
-            await output.WriteLineAsync("The demo account already exists. Nothing changed.");
+            await output.WriteLineAsync(createdByThisRun
+                ? $"Created the demo account ({DemoEmail})."
+                : "The demo account already exists. Nothing changed.");
             return 0;
         }
 
@@ -221,7 +232,9 @@ public static class CommandLine
             return 1;
         }
 
-        await output.WriteLineAsync("The demo account already existed; its lockout is now off.");
+        await output.WriteLineAsync(createdByThisRun
+            ? $"Created the demo account ({DemoEmail})."
+            : "The demo account already existed; its lockout is now off.");
         return 0;
     }
 
