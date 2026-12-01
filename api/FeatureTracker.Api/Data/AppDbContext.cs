@@ -99,6 +99,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             "$1_$2")
         .ToLowerInvariant();
 
-    // M4 adds the tables here, for example:
-    //   public DbSet<FeatureRequest> FeatureRequests => Set<FeatureRequest>();
+    public DbSet<FeatureRequest> FeatureRequests => Set<FeatureRequest>();
+
+    public DbSet<Vote> Votes => Set<Vote>();
+
+    public DbSet<Comment> Comments => Set<Comment>();
+
+    public DbSet<RateLimitCounter> RateLimitCounters => Set<RateLimitCounter>();
 }

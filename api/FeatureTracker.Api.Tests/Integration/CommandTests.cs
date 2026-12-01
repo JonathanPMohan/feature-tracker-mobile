@@ -114,6 +114,42 @@ public sealed class CommandTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task Seed_demo_repairs_a_demo_left_lockable() // decision C, /code-review on M4
+    {
+        // A run that crashed (or is still running) after inserting the demo
+        // but before switching its lockout off leaves a lockable demo.
+        // The next seed-demo must fix that, not report "nothing changed".
+        await CommandLine.SeedDemoAsync(Services, TextWriter.Null);
+        await AuthHelpers.ExecuteSqlAsync(fixture.Factory, "UPDATE asp_net_users SET lockout_enabled = true WHERE is_demo");
+        var output = new StringWriter();
+
+        var exitCode = await CommandLine.SeedDemoAsync(Services, output);
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("lockout is now off", output.ToString());
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.False((await db.Users.SingleAsync(u => u.IsDemo)).LockoutEnabled);
+    }
+
+    [Theory]
+    [InlineData(false, "lockout is now off")]   // found a lockable demo another run made
+    [InlineData(true, "Created the demo account")] // this run made it; only its lockout step needed a second look
+    public async Task Seed_demo_reports_who_created_the_demo(bool createdByThisRun, string expected) // /code-review on PR #6
+    {
+        // The race that ends in EnsureDemoReady with createdByThisRun: true
+        // can't be produced on demand, so the message is checked directly.
+        await CommandLine.SeedDemoAsync(Services, TextWriter.Null);
+        await AuthHelpers.ExecuteSqlAsync(fixture.Factory, "UPDATE asp_net_users SET lockout_enabled = true WHERE is_demo");
+        var output = new StringWriter();
+
+        var exitCode = await CommandLine.EnsureDemoReadyAsync(Services, output, createdByThisRun);
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains(expected, output.ToString());
+    }
+
+    [Fact]
     public async Task Seed_demo_stops_if_an_ordinary_account_has_the_demo_email() // /code-review on PR #5
     {
         // Registration refuses the demo's email now, but an account could
