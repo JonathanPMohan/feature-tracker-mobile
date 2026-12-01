@@ -2,7 +2,7 @@
 //
 // A React context: a value every screen can read with useAuth(), without
 // passing it down through props. It holds the signed-in user (from GET /me)
-// and the actions: sign in, sign up, demo, sign out.
+// and the actions: sign in, sign up, demo, sign out, retry.
 //
 // The Next.js comparison: your server components called getCurrentUser()
 // on every request. A phone app keeps the answer in memory instead, and
@@ -11,6 +11,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import {
+  ApiNotConfiguredError,
   apiFetch,
   readFieldErrors,
   readProblemDetail,
@@ -36,7 +37,11 @@ export type AuthResult =
 type AuthState =
   | { status: "loading" } // reading tokens and asking /me at startup
   | { status: "signedOut"; message?: string } // message: why, if we signed you out
-  | { status: "signedIn"; user: Me };
+  | { status: "signedIn"; user: Me }
+  // Tokens are saved, but the API couldn't be asked whether they still work
+  // (no network, API down). Neither signed in nor out: say so, keep the
+  // tokens, and offer Retry (/code-review on PR #5).
+  | { status: "unreachable"; message: string };
 
 type AuthContextValue = {
   state: AuthState;
@@ -44,65 +49,96 @@ type AuthContextValue = {
   signUp: (email: string, password: string, displayName: string) => Promise<AuthResult>;
   signInAsDemo: () => Promise<AuthResult>;
   signOut: () => Promise<void>;
+  /** Ask /me again, after "unreachable". */
+  retry: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 const NETWORK_ERROR = "Couldn't reach the API. Check that it's running and that your phone is on the same Wi-Fi.";
 
+// The three ways asking /me can end. Keeping "couldn't ask" separate from
+// "the answer was no" is the point: before the review fix, both looked
+// like "signed out", while the tokens stayed on the phone.
+type MeResult =
+  | { kind: "user"; user: Me }
+  | { kind: "signedOut"; message?: string } // the tokens don't work (any more)
+  | { kind: "unreachable"; message: string }; // no answer; the tokens may be fine
+
+/** The message for an error thrown before the API answered. */
+function messageFor(error: unknown): string {
+  return error instanceof ApiNotConfiguredError ? error.message : NETWORK_ERROR;
+}
+
+async function askMe(): Promise<MeResult> {
+  try {
+    const response = await apiFetch("/me");
+    if (response.ok) {
+      return { kind: "user", user: (await response.json()) as Me };
+    }
+    if (response.status === 401) {
+      // Refused even after apiFetch's refresh: the session is over.
+      await clearTokens();
+      return { kind: "signedOut" };
+    }
+    // A 500 or similar: the API answered, but not about us.
+    return { kind: "unreachable", message: "The API had a problem. Try again in a moment." };
+  } catch (error) {
+    if (error instanceof SignedOutError) {
+      // U19: the refresh failed too. apiFetch already deleted the tokens.
+      return { kind: "signedOut", message: error.message };
+    }
+    return { kind: "unreachable", message: messageFor(error) };
+  }
+}
+
+function toState(result: MeResult): AuthState {
+  switch (result.kind) {
+    case "user":
+      return { status: "signedIn", user: result.user };
+    case "signedOut":
+      return { status: "signedOut", message: result.message };
+    case "unreachable":
+      return { status: "unreachable", message: result.message };
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: "loading" });
 
-  // Ask the API who we are. Used at startup and after every sign-in.
-  const loadMe = useCallback(async (): Promise<Me | null> => {
-    try {
-      const response = await apiFetch("/me");
-      if (!response.ok) {
-        return null;
-      }
-      return (await response.json()) as Me;
-    } catch (error) {
-      if (error instanceof SignedOutError) {
-        // U19: the refresh failed too. apiFetch already deleted the tokens.
-        setState({ status: "signedOut", message: error.message });
-      }
-      return null;
-    }
+  // Signed in if there are saved tokens that still work (U18).
+  const check = useCallback(async (): Promise<AuthState> => {
+    const tokens = await loadTokens();
+    return tokens === null ? { status: "signedOut" } : toState(await askMe());
   }, []);
 
-  // At startup: signed in if there are saved tokens that still work (U18).
+  // At startup.
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      const tokens = await loadTokens();
-      const user = tokens === null ? null : await loadMe();
+    check().then((next) => {
       if (!cancelled) {
-        // If loadMe signed us out with a message, keep that state.
-        setState((current) =>
-          user !== null
-            ? { status: "signedIn", user }
-            : current.status === "signedOut"
-              ? current
-              : { status: "signedOut" },
-        );
+        setState(next);
       }
-    })();
+    });
     return () => {
       cancelled = true;
     };
-  }, [loadMe]);
+  }, [check]);
 
   // Shared by sign-in, sign-up and demo: post, store the tokens, load /me.
   const authenticate = useCallback(
     async (path: string, body: object | undefined, fallback: string): Promise<AuthResult> => {
       let response: Response;
       try {
-        response = await apiFetch(path, {
-          method: "POST",
-          body: body === undefined ? undefined : JSON.stringify(body),
-        });
-      } catch {
-        return { ok: false, fieldErrors: {}, message: NETWORK_ERROR };
+        // anonymous: no old token sent, and a 401 here means "wrong
+        // credentials", never "refresh and retry" (/code-review on PR #5).
+        response = await apiFetch(
+          path,
+          { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) },
+          { anonymous: true },
+        );
+      } catch (error) {
+        return { ok: false, fieldErrors: {}, message: messageFor(error) };
       }
 
       if (response.status === 400) {
@@ -113,14 +149,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       await saveTokens((await response.json()) as Tokens);
-      const user = await loadMe();
-      if (user === null) {
-        return { ok: false, fieldErrors: {}, message: fallback };
+      const me = await askMe();
+      if (me.kind !== "user") {
+        // Signed in, but /me failed. Don't leave tokens behind that the
+        // screen says didn't work: the next app start would silently sign
+        // in (/code-review on PR #5).
+        await clearTokens();
+        return { ok: false, fieldErrors: {}, message: me.kind === "unreachable" ? me.message : fallback };
       }
-      setState({ status: "signedIn", user });
+      setState({ status: "signedIn", user: me.user });
       return { ok: true };
     },
-    [loadMe],
+    [],
   );
 
   const value = useMemo<AuthContextValue>(
@@ -138,8 +178,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await clearTokens();
         setState({ status: "signedOut" });
       },
+      retry: async () => {
+        setState({ status: "loading" });
+        setState(await check());
+      },
     }),
-    [state, authenticate],
+    [state, authenticate, check],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

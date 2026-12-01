@@ -96,11 +96,36 @@ public class RegisterRequestTests
     }
 
     [Theory]
-    [InlineData("Ann\nSmith")] // a line break
-    [InlineData("Ann\tSmith")] // a tab
-    public void A_display_name_must_be_one_line(string name)
+    [InlineData("Ann\nSmith")]       // a line break
+    [InlineData("Ann\tSmith")]       // a tab
+    [InlineData("Ann\u2028Admin")]   // Unicode line separator: wraps without a \n
+    [InlineData("Ann\u2029Admin")]   // Unicode paragraph separator
+    [InlineData("\u202Enimda")]      // right-to-left override: DISPLAYS as "admin"
+    [InlineData("Ann\u2066x\u2069")] // a direction "isolate"
+    [InlineData("Ann\u200F")]        // right-to-left mark
+    public void A_display_name_must_be_one_plain_line(string name) // /code-review on PR #5
     {
         Assert.Contains("displayName", ErrorsFor(Valid() with { DisplayName = name }).Keys);
+    }
+
+    [Theory]
+    [InlineData("👨‍👩‍👧")]  // a family emoji: three emoji held together by zero-width joiners
+    [InlineData("🏳️‍🌈")]  // the rainbow flag: also built with a zero-width joiner
+    [InlineData("Zoë")]    // an accented letter
+    [InlineData("محمد")]   // right-to-left script on its own is fine; only the CONTROL characters aren't
+    public void Emoji_and_other_scripts_are_allowed(string name)
+    {
+        Assert.DoesNotContain("displayName", ErrorsFor(Valid() with { DisplayName = name }).Keys);
+    }
+
+    [Theory]
+    [InlineData("demo@example.com")]
+    [InlineData("DEMO@example.com")] // any case
+    public void The_demo_accounts_email_is_reserved(string email) // /code-review on PR #5
+    {
+        var errors = ErrorsFor(Valid() with { Email = email });
+
+        Assert.Equal(["This email is reserved."], errors["email"]);
     }
 
     [Fact]

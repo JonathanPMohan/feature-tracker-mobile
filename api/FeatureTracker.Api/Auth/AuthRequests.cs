@@ -62,6 +62,12 @@ public static class RegisterValidation
         {
             errors["email"] = ["Enter a valid email address."];
         }
+        else if (string.Equals(email, DemoAccount.Email, StringComparison.OrdinalIgnoreCase))
+        {
+            // Reserved for seed-demo. If someone registered it first, the
+            // demo account could never be created (/code-review on PR #5).
+            errors["email"] = ["This email is reserved."];
+        }
 
         var passwordLength = TextRules.CountCharacters(password);
         if (passwordLength < PasswordMinLength)
@@ -81,9 +87,9 @@ public static class RegisterValidation
         {
             errors["displayName"] = [$"Use at most {DisplayNameMaxLength} characters."];
         }
-        else if (TextRules.HasControlCharacter(displayName))
+        else if (TextRules.HasLineBreakOrDirectionControl(displayName))
         {
-            errors["displayName"] = ["Use a single line, without tabs or line breaks."];
+            errors["displayName"] = ["Use a single line, without tabs, line breaks or text-direction characters."];
         }
 
         return errors.Count == 0

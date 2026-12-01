@@ -71,12 +71,27 @@ async function refresh(refreshToken: string): Promise<Tokens | null> {
   return refreshInFlight;
 }
 
+export type ApiFetchOptions = {
+  /**
+   * For the /auth/* endpoints (sign in, sign up, demo): send no token and
+   * never refresh. A 401 from /auth/login means "wrong email or password",
+   * not "your session expired", so treating it like an expired session
+   * would spend a refresh and could show the wrong message
+   * (/code-review on PR #5).
+   */
+  anonymous?: boolean;
+};
+
 /**
  * fetch for our API: `path` like "/me". Adds the token if signed in, and
  * handles one refresh on a 401. Returns the Response, as fetch does.
  */
-export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const tokens = await loadTokens();
+export async function apiFetch(
+  path: string,
+  init: RequestInit = {},
+  { anonymous = false }: ApiFetchOptions = {},
+): Promise<Response> {
+  const tokens = anonymous ? null : await loadTokens();
   const response = await fetch(`${baseUrl()}${path}`, withJsonAndToken(init, tokens?.accessToken));
 
   // Not a 401, or a visitor (nothing to refresh): hand the answer back.

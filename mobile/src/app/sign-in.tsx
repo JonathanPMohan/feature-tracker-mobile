@@ -31,8 +31,10 @@ export default function SignInScreen() {
     const result = await action();
     setBusy(false);
     if (result.ok) {
-      // replace, not push: Back shouldn't return to the sign-in screen.
-      router.replace("/");
+      // dismissTo pops back to the Home screen already on the stack. Not
+      // replace("/"), which swapped this screen for a SECOND Home, so a
+      // swipe back showed a stale Home (/code-review on PR #5).
+      router.dismissTo("/");
     } else {
       setFieldErrors(result.fieldErrors);
       setMessage(result.message);

@@ -73,6 +73,13 @@ builder.Services
         // (upper-cased), so "Ann@x.com" and "ann@X.COM" are the same.
         options.User.RequireUniqueEmail = true;
 
+        // We use the email as Identity's user name, and Identity's default
+        // allowed characters for user names (a-z, 0-9 and -._@+) refuse
+        // valid emails like o'brien@example.com or jöhn@example.com. Our own
+        // validation already checks the email (RegisterValidation), so an
+        // empty list means "allow any character" (/code-review on PR #5).
+        options.User.AllowedUserNameCharacters = "";
+
         // U1: at least 8 characters, and no composition rules. Current NIST
         // guidance (SP 800-63B): length beats "must contain a symbol".
         // Identity's defaults require a digit, upper, lower and a symbol.

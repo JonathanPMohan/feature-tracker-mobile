@@ -26,10 +26,10 @@ export default function SignUpScreen() {
     const result = await signUp(email, password, displayName);
     setBusy(false);
     if (result.ok) {
-      // Registering signs you in (the API returns tokens), so go home.
-      // dismissAll + replace: leave no sign-in/sign-up screens behind.
-      router.dismissAll();
-      router.replace("/");
+      // Registering signs you in (the API returns tokens), so go home:
+      // dismissTo pops sign-up AND sign-in off the stack, back to the Home
+      // screen that's already there.
+      router.dismissTo("/");
     } else {
       setFieldErrors(result.fieldErrors);
       setMessage(result.message);

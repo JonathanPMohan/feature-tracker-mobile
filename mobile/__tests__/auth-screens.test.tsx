@@ -28,14 +28,14 @@ jest.mock("expo-router", () => {
   const { Text } = require("react-native");
   return {
     Link: ({ children }: { children: ReactNode }) => <Text>{children}</Text>,
-    router: { replace: jest.fn(), dismissAll: jest.fn() },
+    router: { dismissTo: jest.fn() },
   };
 });
-const { router } = jest.requireMock("expo-router") as { router: { replace: jest.Mock } };
+const { router } = jest.requireMock("expo-router") as { router: { dismissTo: jest.Mock } };
 
 beforeEach(() => {
   reset();
-  router.replace.mockClear();
+  router.dismissTo.mockClear();
 });
 
 const me = (overrides: object = {}) => ({
@@ -61,7 +61,7 @@ describe("sign-in screen", () => {
     expect(await screen.findByText("Invalid email or password.")).toBeTruthy();
     // U17: the email is still there.
     expect(screen.getByLabelText("Email").props.value).toBe("ann@example.com");
-    expect(router.replace).not.toHaveBeenCalled();
+    expect(router.dismissTo).not.toHaveBeenCalled();
   });
 
   test("signing in stores the tokens in SecureStore and goes home", async () => {
@@ -75,8 +75,10 @@ describe("sign-in screen", () => {
     await fireEvent.changeText(screen.getByLabelText("Password"), "correct horse");
     await fireEvent.press(screen.getByText("Sign in"));
 
-    await waitForReplace();
-    expect(router.replace).toHaveBeenCalledWith("/");
+    // Back to the Home already on the stack, not a second Home
+    // (/code-review on PR #5).
+    await waitForHome();
+    expect(router.dismissTo).toHaveBeenCalledWith("/");
     // U18: the tokens are in the (fake) Keychain.
     expect(JSON.parse(storedItems()["auth.tokens"]).accessToken).toBe("access-1");
   });
@@ -91,10 +93,79 @@ describe("sign-in screen", () => {
 
     await fireEvent.press(screen.getByText("Use the demo account"));
 
-    await waitForReplace();
+    await waitForHome();
     const demoCall = api.calls.find((c) => c.path === "/auth/demo");
     expect(demoCall?.body).toBeUndefined();
-    expect(router.replace).toHaveBeenCalledWith("/");
+    expect(router.dismissTo).toHaveBeenCalledWith("/");
+  });
+});
+
+describe("review fixes (/code-review on PR #5)", () => {
+  test("a wrong password with old tokens on the phone shows the right message and never refreshes", async () => {
+    // Finding 2: old tokens are still stored (say, from a session the API
+    // couldn't check). /auth/login answers 401 for the wrong password.
+    // That must not be mistaken for "session expired".
+    await saveTokens(tokens("stale"));
+    const api = fakeApi({
+      "GET /me": () => {
+        throw new TypeError("Network request failed"); // startup can't check the tokens
+      },
+      "POST /auth/login": () => respond(401, { detail: "Invalid email or password." }),
+      "POST /auth/refresh": () => respond(401),
+    });
+    await render(withAuth(<SignInScreen />));
+
+    await fireEvent.changeText(screen.getByLabelText("Email"), "ann@example.com");
+    await fireEvent.changeText(screen.getByLabelText("Password"), "wrong password");
+    await fireEvent.press(screen.getByText("Sign in"));
+
+    expect(await screen.findByText("Invalid email or password.")).toBeTruthy();
+    const login = api.calls.find((c) => c.path === "/auth/login");
+    expect(login?.token).toBeUndefined(); // no old token sent with a sign-in
+    expect(api.calls.some((c) => c.path === "/auth/refresh")).toBe(false);
+  });
+
+  test("if the API can't be reached at startup, it says so, keeps the tokens, and Retry works", async () => {
+    // Finding 4: "couldn't check" is not "signed out".
+    await saveTokens(tokens("access-1"));
+    let apiIsUp = false;
+    fakeApi({
+      "GET /me": () => {
+        if (!apiIsUp) {
+          throw new TypeError("Network request failed");
+        }
+        return respond(200, me());
+      },
+    });
+
+    await render(withAuth(<AuthStatus />));
+
+    expect(await screen.findByText(/Couldn't reach the API/)).toBeTruthy();
+    expect(screen.queryByText("Sign in")).toBeNull(); // not shown as signed out
+    expect(storedItems()["auth.tokens"]).toBeDefined(); // tokens kept
+
+    apiIsUp = true;
+    await fireEvent.press(screen.getByText("Retry"));
+
+    expect(await screen.findByText("Signed in as Ann")).toBeTruthy();
+  });
+
+  test("if /me fails right after signing in, the new tokens are removed again", async () => {
+    // Finding 5: the screen says it failed, so the phone must not stay
+    // signed in behind its back.
+    fakeApi({
+      "POST /auth/login": () => respond(200, tokens("access-1")),
+      "GET /me": () => respond(500),
+    });
+    await render(withAuth(<SignInScreen />));
+
+    await fireEvent.changeText(screen.getByLabelText("Email"), "ann@example.com");
+    await fireEvent.changeText(screen.getByLabelText("Password"), "correct horse");
+    await fireEvent.press(screen.getByText("Sign in"));
+
+    expect(await screen.findByText(/The API had a problem/)).toBeTruthy();
+    expect(storedItems()).toEqual({});
+    expect(router.dismissTo).not.toHaveBeenCalled();
   });
 });
 
@@ -161,6 +232,6 @@ describe("signed-in status", () => {
 
 // The navigation happens after several awaits (sign in, save tokens, load
 // /me); waitFor retries the check until it passes or times out.
-async function waitForReplace() {
-  await waitFor(() => expect(router.replace).toHaveBeenCalled());
+async function waitForHome() {
+  await waitFor(() => expect(router.dismissTo).toHaveBeenCalled());
 }

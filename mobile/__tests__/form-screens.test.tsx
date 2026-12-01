@@ -26,7 +26,7 @@ jest.mock("expo-router", () => {
   const { Text } = require("react-native");
   return {
     Link: ({ children }: { children: ReactNode }) => <Text>{children}</Text>,
-    router: { replace: jest.fn(), dismissAll: jest.fn() },
+    router: { dismissTo: jest.fn() },
   };
 });
 

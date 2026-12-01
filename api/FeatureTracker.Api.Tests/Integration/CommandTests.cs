@@ -94,6 +94,51 @@ public sealed class CommandTests(PostgresFixture fixture)
         Assert.Equal(1, await db.Users.CountAsync(u => u.IsDemo));
     }
 
+    [Fact]
+    public async Task Seed_demo_runs_racing_each_other_all_succeed_with_one_demo() // /code-review on PR #5
+    {
+        // Start from no demo, then five seed-demo runs at the same moment.
+        // Each can find "no demo yet" before any of them inserts; the
+        // database's one-demo index (U13a) decides, and the losers must say
+        // "already exists" instead of crashing.
+        await AuthHelpers.ExecuteSqlAsync(fixture.Factory, "DELETE FROM asp_net_users WHERE is_demo");
+
+        var exitCodes = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ =>
+            CommandLine.SeedDemoAsync(Services, TextWriter.Null)));
+
+        Assert.All(exitCodes, code => Assert.Equal(0, code));
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var demo = await db.Users.SingleAsync(u => u.IsDemo);
+        Assert.False(demo.LockoutEnabled); // the winner finished the job
+    }
+
+    [Fact]
+    public async Task Seed_demo_stops_if_an_ordinary_account_has_the_demo_email() // /code-review on PR #5
+    {
+        // Registration refuses the demo's email now, but an account could
+        // predate that rule. Simulate one with raw SQL.
+        await AuthHelpers.ExecuteSqlAsync(fixture.Factory, "DELETE FROM asp_net_users WHERE is_demo");
+        await AuthHelpers.InsertUserWithSqlAsync(fixture.Factory, CommandLine.DemoEmail);
+        var output = new StringWriter();
+
+        try
+        {
+            var exitCode = await CommandLine.SeedDemoAsync(Services, output);
+
+            Assert.Equal(1, exitCode);
+            Assert.Contains("ordinary account already uses", output.ToString());
+        }
+        finally
+        {
+            // Put the database back the way the other tests expect it: the
+            // ordinary account gone, the real demo there.
+            await AuthHelpers.ExecuteSqlAsync(fixture.Factory,
+                $"DELETE FROM asp_net_users WHERE email = '{CommandLine.DemoEmail}'");
+            await CommandLine.SeedDemoAsync(Services, TextWriter.Null);
+        }
+    }
+
     // Each row is a command line, split on spaces into args. (Attributes
     // only accept constants, so a string[] can't be an InlineData value.)
     [Theory]

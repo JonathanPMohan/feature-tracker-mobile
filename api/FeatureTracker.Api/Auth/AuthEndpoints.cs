@@ -222,6 +222,14 @@ public static class AuthEndpoints
             return DuplicateEmail();
         }
 
+        // Identity's own email and user-name checks: about the email, since
+        // the user name IS the email. (Shouldn't happen now that any
+        // character is allowed, but if it does, show it under Email.)
+        if (result.Errors.Any(e => e.Code is "InvalidEmail" or "InvalidUserName"))
+        {
+            return new() { ["email"] = ["Enter a valid email address."] };
+        }
+
         // Anything else from Identity is about the password (our own
         // validation already checked email and display name).
         return new() { ["password"] = result.Errors.Select(e => e.Description).ToArray() };

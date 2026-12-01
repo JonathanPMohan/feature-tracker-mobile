@@ -1,3 +1,4 @@
+using FeatureTracker.Api.Auth;
 using FeatureTracker.Api.Data;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -45,8 +46,8 @@ public static class CommandLine
         }
     }
 
-    /// <summary>The demo account's email. A reserved test domain (RFC 2606), never a real inbox.</summary>
-    public const string DemoEmail = "demo@example.com";
+    /// <summary>The demo account's email (see <see cref="DemoAccount"/>).</summary>
+    public const string DemoEmail = DemoAccount.Email;
 
     // ---------- make-admin <email> (U15) ----------
     public static async Task<int> MakeAdminAsync(IServiceProvider services, string email, TextWriter output)
@@ -112,27 +113,64 @@ public static class CommandLine
             return 0;
         }
 
+        // The demo's email belongs to an ordinary account: someone registered
+        // it before registration reserved it. A person has to decide what
+        // happens to that account, so stop with a clear message.
+        if (await users.FindByEmailAsync(DemoEmail) is not null)
+        {
+            await output.WriteLineAsync(
+                $"An ordinary account already uses {DemoEmail}, so the demo account can't be created. Delete or rename that account first.");
+            return 1;
+        }
+
         // IsDemo is set here, in server code, never from a request (U11).
         var demo = new AppUser
         {
             UserName = DemoEmail,
             Email = DemoEmail,
-            DisplayName = "Demo User",
+            DisplayName = DemoAccount.DisplayName,
             IsDemo = true,
         };
 
         // CreateAsync without a password: the demo has none, so /auth/login
         // can never sign into it. Only /auth/demo can (decision D).
-        var created = await users.CreateAsync(demo);
+        IdentityResult created;
+        try
+        {
+            created = await users.CreateAsync(demo);
+        }
+        catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            // Two seed-demo runs at the same moment: both found no demo, and
+            // the database's one-demo index (U13a) refused the second.
+            // That's the "safe to run twice" promise, kept by the database.
+            await output.WriteLineAsync("The demo account already exists. Nothing changed.");
+            return 0;
+        }
+
         if (!created.Succeeded)
         {
+            // Identity's own duplicate check can also catch the race.
+            if (await db.Users.AnyAsync(u => u.IsDemo))
+            {
+                await output.WriteLineAsync("The demo account already exists. Nothing changed.");
+                return 0;
+            }
+
             await output.WriteLineAsync($"Couldn't create the demo account: {string.Join(" ", created.Errors.Select(e => e.Description))}");
             return 1;
         }
 
         // Decision C: the demo never locks. Identity turns lockout on for
-        // every new account (Lockout.AllowedForNewUsers), so switch it off.
-        await users.SetLockoutEnabledAsync(demo, false);
+        // every new account (Lockout.AllowedForNewUsers), so switch it off,
+        // and check that it worked: a lockable demo is a broken demo.
+        var lockout = await users.SetLockoutEnabledAsync(demo, false);
+        if (!lockout.Succeeded)
+        {
+            await output.WriteLineAsync(
+                $"Created the demo account, but couldn't turn off its lockout: {string.Join(" ", lockout.Errors.Select(e => e.Description))} Run seed-demo again after fixing this.");
+            return 1;
+        }
 
         await output.WriteLineAsync($"Created the demo account ({DemoEmail}).");
         return 0;

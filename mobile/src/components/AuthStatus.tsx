@@ -7,10 +7,23 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useAuth } from "@/auth/AuthContext";
 
 export function AuthStatus() {
-  const { state, signOut } = useAuth();
+  const { state, signOut, retry } = useAuth();
 
   if (state.status === "loading") {
     return null; // a moment at startup while saved tokens are checked
+  }
+
+  if (state.status === "unreachable") {
+    // Saved tokens, but the API couldn't be asked about them. Not "signed
+    // out": the tokens are kept, and Retry asks again (/code-review on PR #5).
+    return (
+      <View style={styles.row}>
+        <Text style={styles.message}>{state.message}</Text>
+        <Pressable accessibilityRole="button" onPress={retry}>
+          <Text style={styles.link}>Retry</Text>
+        </Pressable>
+      </View>
+    );
   }
 
   if (state.status === "signedOut") {

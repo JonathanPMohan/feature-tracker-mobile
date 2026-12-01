@@ -26,9 +26,36 @@ public static class TextRules
     /// </summary>
     public static bool HasVisibleCharacter(string text) => text.EnumerateRunes().Any(IsVisible);
 
-    /// <summary>True if the text contains a control character (like a line break).</summary>
-    public static bool HasControlCharacter(string text) =>
-        text.EnumerateRunes().Any(r => Rune.GetUnicodeCategory(r) == UnicodeCategory.Control);
+    /// <summary>
+    /// True if the text can't be shown as one plain line: it contains a
+    /// control character (tab, line break), a Unicode line or paragraph
+    /// separator (U+2028, U+2029), or a text-direction control.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Direction controls like U+202E ("right-to-left override") make text
+    /// display reversed: "\u202Enimda" shows as "admin". That's a known
+    /// spoofing trick for names (found by /code-review on PR #5).
+    /// </para>
+    /// <para>
+    /// This deliberately does NOT refuse every invisible "format" character:
+    /// the zero-width joiner (U+200D) holds emoji like 👨‍👩‍👧 and 🏳️‍🌈
+    /// together, and refusing it would refuse those names.
+    /// </para>
+    /// </remarks>
+    public static bool HasLineBreakOrDirectionControl(string text) =>
+        text.EnumerateRunes().Any(r =>
+            Rune.GetUnicodeCategory(r) is UnicodeCategory.Control
+                or UnicodeCategory.LineSeparator
+                or UnicodeCategory.ParagraphSeparator
+            || IsDirectionControl(r.Value));
+
+    // The Unicode bidirectional ("bidi") control characters.
+    private static bool IsDirectionControl(int codePoint) =>
+        codePoint is 0x061C                  // Arabic letter mark
+            or 0x200E or 0x200F              // left-to-right / right-to-left marks
+            or (>= 0x202A and <= 0x202E)     // embeddings and overrides
+            or (>= 0x2066 and <= 0x2069);    // isolates
 
     private static bool IsVisible(Rune rune) =>
         Rune.GetUnicodeCategory(rune) switch

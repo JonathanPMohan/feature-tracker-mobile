@@ -78,6 +78,24 @@ public sealed class AuthTests(PostgresFixture fixture)
         Assert.True(errors.TryGetProperty("email", out _), "Expected an error on the email field.");
     }
 
+    [Theory]
+    [InlineData("o'brien")] // an apostrophe: valid in emails, refused by Identity's default user-name rules
+    [InlineData("jöhn")]    // a non-ASCII letter
+    [InlineData("ann+news")] // plus addressing
+    public async Task Valid_emails_with_unusual_characters_can_register(string localPart) // /code-review on PR #5
+    {
+        var email = $"{localPart}-{Guid.NewGuid():N}@example.com";
+
+        using var response = await _client.PostAsJsonAsync("/auth/register", new
+        {
+            email,
+            password = Password,
+            displayName = "Unusual",
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
     [Fact]
     public async Task Invalid_input_is_refused_per_field_and_creates_nothing() // U1, U17
     {
