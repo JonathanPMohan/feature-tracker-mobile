@@ -106,11 +106,11 @@ public static class CommandLine
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
 
-        // Safe to run twice: if a demo account exists, do nothing.
+        // Safe to run twice: if a demo account exists, make sure it's ready
+        // (lockout off) and stop.
         if (await db.Users.AnyAsync(u => u.IsDemo))
         {
-            await output.WriteLineAsync("The demo account already exists. Nothing changed.");
-            return 0;
+            return await EnsureDemoReadyAsync(services, output);
         }
 
         // The demo's email belongs to an ordinary account: someone registered
@@ -120,12 +120,10 @@ public static class CommandLine
         {
             // Another seed-demo run may have created the demo between the
             // check above and this one. Then it's the demo, not an ordinary
-            // account: same result as finding it the first time. (A flaky
-            // test caught this race, about 1 run in 4.)
+            // account. (A flaky test caught this race, about 1 run in 4.)
             if (existing.IsDemo)
             {
-                await output.WriteLineAsync("The demo account already exists. Nothing changed.");
-                return 0;
+                return await EnsureDemoReadyAsync(services, output);
             }
 
             await output.WriteLineAsync(
@@ -151,11 +149,11 @@ public static class CommandLine
         }
         catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
-            // Two seed-demo runs at the same moment: both found no demo, and
-            // the database's one-demo index (U13a) refused the second.
-            // That's the "safe to run twice" promise, kept by the database.
-            await output.WriteLineAsync("The demo account already exists. Nothing changed.");
-            return 0;
+            // Another run inserted at the same moment, and a unique index
+            // refused this one. Which index? Don't assume it was the demo's
+            // (U13a): EnsureDemoReady looks for the actual demo, and fails
+            // if there isn't one (/code-review on M4).
+            return await EnsureDemoReadyAsync(services, output);
         }
 
         if (!created.Succeeded)
@@ -163,8 +161,7 @@ public static class CommandLine
             // Identity's own duplicate check can also catch the race.
             if (await db.Users.AnyAsync(u => u.IsDemo))
             {
-                await output.WriteLineAsync("The demo account already exists. Nothing changed.");
-                return 0;
+                return await EnsureDemoReadyAsync(services, output);
             }
 
             await output.WriteLineAsync($"Couldn't create the demo account: {string.Join(" ", created.Errors.Select(e => e.Description))}");
@@ -172,17 +169,67 @@ public static class CommandLine
         }
 
         // Decision C: the demo never locks. Identity turns lockout on for
-        // every new account (Lockout.AllowedForNewUsers), so switch it off,
-        // and check that it worked: a lockable demo is a broken demo.
+        // every new account (Lockout.AllowedForNewUsers), so switch it off.
         var lockout = await users.SetLockoutEnabledAsync(demo, false);
         if (!lockout.Succeeded)
         {
-            await output.WriteLineAsync(
-                $"Created the demo account, but couldn't turn off its lockout: {string.Join(" ", lockout.Errors.Select(e => e.Description))} Run seed-demo again after fixing this.");
-            return 1;
+            // A racing run may have switched it off first, changing the
+            // row under us. Look again before calling it a failure.
+            return await EnsureDemoReadyAsync(services, output);
         }
 
         await output.WriteLineAsync($"Created the demo account ({DemoEmail}).");
         return 0;
+    }
+
+    /// <summary>
+    /// Every "the demo already exists" path ends here: find the actual demo
+    /// account, make sure its lockout is off (decision C), and report. So
+    /// seed-demo always ends with a working demo, or a non-zero exit code.
+    /// </summary>
+    /// <remarks>
+    /// A fresh scope, so a fresh AppDbContext: after a failed insert, the
+    /// caller's context still holds the unsaved demo, and saving anything
+    /// through it would try that insert again.
+    /// </remarks>
+    private static async Task<int> EnsureDemoReadyAsync(IServiceProvider services, TextWriter output)
+    {
+        using var scope = services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
+
+        var demo = await users.Users.SingleOrDefaultAsync(u => u.IsDemo);
+        if (demo is null)
+        {
+            await output.WriteLineAsync(
+                $"Couldn't create the demo account, and there isn't one: another account may have taken {DemoEmail}. Check the asp_net_users table.");
+            return 1;
+        }
+
+        if (!demo.LockoutEnabled)
+        {
+            await output.WriteLineAsync("The demo account already exists. Nothing changed.");
+            return 0;
+        }
+
+        // Left lockable: a run that crashed before switching it off, or one
+        // still about to. Switching it off twice is harmless.
+        var result = await users.SetLockoutEnabledAsync(demo, false);
+        if (!result.Succeeded && !await LockoutIsOffAsync(services))
+        {
+            await output.WriteLineAsync(
+                $"The demo account exists, but its lockout couldn't be turned off: {string.Join(" ", result.Errors.Select(e => e.Description))} Run seed-demo again.");
+            return 1;
+        }
+
+        await output.WriteLineAsync("The demo account already existed; its lockout is now off.");
+        return 0;
+    }
+
+    // A last look, in another fresh scope: did a racing run turn it off?
+    private static async Task<bool> LockoutIsOffAsync(IServiceProvider services)
+    {
+        using var scope = services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        return await db.Users.AnyAsync(u => u.IsDemo && !u.LockoutEnabled);
     }
 }

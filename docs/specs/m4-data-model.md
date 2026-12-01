@@ -30,11 +30,11 @@ Tested in `Integration/DataModelTests.cs` with raw SQL, as before. **Database** 
 
 The tests use raw SQL, so they work with whatever C# you write, as long as these exact table and column names exist (decision G: plural):
 
-| Table       | Columns the tests use                                                   |
-| ----------- | ----------------------------------------------------------------------- |
-| `feature_requests` | `id`, `title`, `description`, `status`, `author_id`, `created_at` |
-| `votes`            | `user_id`, `request_id`, `created_at` |
-| `comments`         | `id`, `request_id`, `author_id`, `body`, `created_at`, `submission_key` |
+| Table              | Columns the tests use                                                                 |
+| ------------------ | ------------------------------------------------------------------------------------- |
+| `feature_requests` | `id`, `title`, `description`, `status`, `author_id`, `created_at`                     |
+| `votes`            | `user_id`, `request_id`, `created_at`                                                 |
+| `comments`         | `id`, `request_id`, `author_id`, `body`, `created_at`, `submission_key`               |
 | rate-limit table   | named by you (decision H); its D11 tests are added in M4 once your migration names it |
 
 `author_id` and `user_id` hold `asp_net_users.id`, which is **text** (Identity's ids are GUID strings), not an integer.
@@ -156,3 +156,5 @@ Any endpoint or screen (M5 onward); the rate-limit helper and its limits (M5); e
 **H.** One subject column, user:<id> or ip:<address>, with a CHECK on the prefix, so sign-up limits by IP and action limits by user share one table. Because it isn't a foreign key, a deleted user's counters remain until they expire, which is harmless.
 
 **B, C, E, F.** Unchanged from my first project: votes counted when read, deleted users' content cascades, counters for rate limits, and indexes for the home page query, a request's comments, and lookups by user.
+
+**Known limit.** The visible-content CHECKs refuse text that's only spaces, tabs, or line breaks, but some invisible characters, like non-breaking and zero-width spaces, still pass. Input validation (TextRules.HasVisibleCharacter) catches those before saving, as in my first project.

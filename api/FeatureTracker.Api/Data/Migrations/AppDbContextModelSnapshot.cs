@@ -132,6 +132,175 @@ namespace FeatureTracker.Api.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("FeatureTracker.Api.Data.Comment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AuthorId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("author_id");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("body");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<int>("RequestId")
+                        .HasColumnType("integer")
+                        .HasColumnName("request_id");
+
+                    b.Property<Guid>("SubmissionKey")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("submission_key")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.HasKey("Id")
+                        .HasName("pk_comments");
+
+                    b.HasIndex("AuthorId", "SubmissionKey")
+                        .IsUnique()
+                        .HasDatabaseName("comments_author_submission_key_unique");
+
+                    b.HasIndex("RequestId", "CreatedAt")
+                        .HasDatabaseName("comments_request_id_created_at_idx");
+
+                    b.ToTable("comments", null, t =>
+                        {
+                            t.HasCheckConstraint("comments_body_visible", "body ~ '[^[:space:]]'");
+                        });
+                });
+
+            modelBuilder.Entity("FeatureTracker.Api.Data.FeatureRequest", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AuthorId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("author_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(5000)
+                        .HasColumnType("character varying(5000)")
+                        .HasColumnName("description");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("open")
+                        .HasColumnName("status");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("title");
+
+                    b.HasKey("Id")
+                        .HasName("pk_feature_requests");
+
+                    b.HasIndex("AuthorId")
+                        .HasDatabaseName("ix_feature_requests_author_id");
+
+                    b.HasIndex("Status", "CreatedAt")
+                        .HasDatabaseName("feature_requests_status_created_at_idx");
+
+                    b.ToTable("feature_requests", null, t =>
+                        {
+                            t.HasCheckConstraint("feature_requests_description_visible", "description ~ '[^[:space:]]'");
+
+                            t.HasCheckConstraint("feature_requests_status_valid", "status IN ('open', 'planned', 'in_progress', 'shipped', 'declined')");
+
+                            t.HasCheckConstraint("feature_requests_title_visible", "title ~ '[^[:space:]]'");
+                        });
+                });
+
+            modelBuilder.Entity("FeatureTracker.Api.Data.RateLimitCounter", b =>
+                {
+                    b.Property<string>("Subject")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("subject");
+
+                    b.Property<string>("Action")
+                        .HasColumnType("text")
+                        .HasColumnName("action");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("integer")
+                        .HasColumnName("count");
+
+                    b.Property<DateTimeOffset>("WindowStart")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("window_start")
+                        .HasDefaultValueSql("now()");
+
+                    b.HasKey("Subject", "Action")
+                        .HasName("pk_rate_limit_counters");
+
+                    b.ToTable("rate_limit_counters", null, t =>
+                        {
+                            t.HasCheckConstraint("rate_limit_counters_action_valid", "action IN ('sign_up', 'submit', 'vote', 'comment', 'demo_sign_in')");
+
+                            t.HasCheckConstraint("rate_limit_counters_count_positive", "count >= 1");
+
+                            t.HasCheckConstraint("rate_limit_counters_subject_valid", "subject ~ '^(user|ip):[^[:space:]]+$'");
+                        });
+                });
+
+            modelBuilder.Entity("FeatureTracker.Api.Data.Vote", b =>
+                {
+                    b.Property<int>("RequestId")
+                        .HasColumnType("integer")
+                        .HasColumnName("request_id");
+
+                    b.Property<string>("UserId")
+                        .HasColumnType("text")
+                        .HasColumnName("user_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.HasKey("RequestId", "UserId")
+                        .HasName("pk_votes");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_votes_user_id");
+
+                    b.ToTable("votes", (string)null);
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserClaim<string>", b =>
                 {
                     b.Property<int>("Id")
@@ -215,6 +384,60 @@ namespace FeatureTracker.Api.Data.Migrations
                     b.ToTable("asp_net_user_tokens", (string)null);
                 });
 
+            modelBuilder.Entity("FeatureTracker.Api.Data.Comment", b =>
+                {
+                    b.HasOne("FeatureTracker.Api.Data.AppUser", "Author")
+                        .WithMany()
+                        .HasForeignKey("AuthorId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_comments_users_author_id");
+
+                    b.HasOne("FeatureTracker.Api.Data.FeatureRequest", "Request")
+                        .WithMany("Comments")
+                        .HasForeignKey("RequestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_comments_feature_requests_request_id");
+
+                    b.Navigation("Author");
+
+                    b.Navigation("Request");
+                });
+
+            modelBuilder.Entity("FeatureTracker.Api.Data.FeatureRequest", b =>
+                {
+                    b.HasOne("FeatureTracker.Api.Data.AppUser", "Author")
+                        .WithMany()
+                        .HasForeignKey("AuthorId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_feature_requests_users_author_id");
+
+                    b.Navigation("Author");
+                });
+
+            modelBuilder.Entity("FeatureTracker.Api.Data.Vote", b =>
+                {
+                    b.HasOne("FeatureTracker.Api.Data.FeatureRequest", "Request")
+                        .WithMany("Votes")
+                        .HasForeignKey("RequestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_votes_feature_requests_request_id");
+
+                    b.HasOne("FeatureTracker.Api.Data.AppUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_votes_users_user_id");
+
+                    b.Navigation("Request");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserClaim<string>", b =>
                 {
                     b.HasOne("FeatureTracker.Api.Data.AppUser", null)
@@ -243,6 +466,13 @@ namespace FeatureTracker.Api.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_asp_net_user_tokens_asp_net_users_user_id");
+                });
+
+            modelBuilder.Entity("FeatureTracker.Api.Data.FeatureRequest", b =>
+                {
+                    b.Navigation("Comments");
+
+                    b.Navigation("Votes");
                 });
 #pragma warning restore 612, 618
         }
