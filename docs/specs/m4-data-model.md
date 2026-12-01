@@ -28,14 +28,14 @@ Tested in `Integration/DataModelTests.cs` with raw SQL, as before. **Database** 
 
 ## Names the tests rely on
 
-The tests use raw SQL, so they work with whatever C# you write, as long as these names exist (after decision G):
+The tests use raw SQL, so they work with whatever C# you write, as long as these exact table and column names exist (decision G: plural):
 
 | Table       | Columns the tests use                                                   |
 | ----------- | ----------------------------------------------------------------------- |
-| requests    | `id`, `title`, `description`, `status`, `author_id`, `created_at`       |
-| votes       | `user_id`, `request_id`, `created_at`                                   |
-| comments    | `id`, `request_id`, `author_id`, `body`, `created_at`, `submission_key` |
-| rate limits | named by you (decision H); its tests come in M5 with the helper         |
+| `feature_requests` | `id`, `title`, `description`, `status`, `author_id`, `created_at` |
+| `votes`            | `user_id`, `request_id`, `created_at` |
+| `comments`         | `id`, `request_id`, `author_id`, `body`, `created_at`, `submission_key` |
+| rate-limit table   | named by you (decision H); its D11 tests are added in M4 once your migration names it |
 
 `author_id` and `user_id` hold `asp_net_users.id`, which is **text** (Identity's ids are GUID strings), not an integer.
 
