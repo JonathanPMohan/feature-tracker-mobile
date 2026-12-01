@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace FeatureTracker.Api.Tests.Integration;
 
@@ -25,7 +27,13 @@ namespace FeatureTracker.Api.Tests.Integration;
 /// top-level statements. In .NET 10 it's public, so the tests can name it.
 /// </para>
 /// </remarks>
-public sealed class ApiFactory(string connectionString) : WebApplicationFactory<Program>
+/// <param name="connectionString">The database the app talks to.</param>
+/// <param name="configureServices">
+/// Optional: replace app services for one test, after the app registered
+/// its own. M3 uses it to swap the real clock for a fake one.
+/// </param>
+public sealed class ApiFactory(string connectionString, Action<IServiceCollection>? configureServices = null)
+    : WebApplicationFactory<Program>
 {
     // Called while the app is being built, before Program.cs's code reads
     // its configuration.
@@ -40,5 +48,12 @@ public sealed class ApiFactory(string connectionString) : WebApplicationFactory<
         // higher priority than the appsettings files. Program.cs reads it
         // when the first AppDbContext is created.
         builder.UseSetting("ConnectionStrings:Default", connectionString);
+
+        // ConfigureTestServices runs after Program.cs's registrations, so a
+        // service registered here replaces the app's own.
+        if (configureServices is not null)
+        {
+            builder.ConfigureTestServices(configureServices);
+        }
     }
 }

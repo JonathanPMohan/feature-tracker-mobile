@@ -14,8 +14,13 @@
 
 // ApiInfo lives in the FeatureTracker.Api namespace (ApiInfo.cs). This file
 // can't declare a namespace, so it imports that one.
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using FeatureTracker.Api;
+using FeatureTracker.Api.Auth;
+using FeatureTracker.Api.Commands;
 using FeatureTracker.Api.Data;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 // ---------- 1. Build: register services ----------
@@ -57,9 +62,95 @@ builder.Services
     .AddHealthChecks()
     .AddDbContextCheck<AppDbContext>();
 
-// (M3 adds auth here.)
+// ---------- Identity: users and passwords (M3) ----------
+// AddIdentityCore registers Identity's services for AppUser: UserManager
+// (create, find and update users; hash and check passwords) without any UI
+// or cookie setup. The options set the rules:
+builder.Services
+    .AddIdentityCore<AppUser>(options =>
+    {
+        // U1: one account per email. Identity compares emails normalized
+        // (upper-cased), so "Ann@x.com" and "ann@X.COM" are the same.
+        options.User.RequireUniqueEmail = true;
+
+        // We use the email as Identity's user name, and Identity's default
+        // allowed characters for user names (a-z, 0-9 and -._@+) refuse
+        // valid emails like o'brien@example.com or jöhn@example.com. Our own
+        // validation already checks the email (RegisterValidation), so an
+        // empty list means "allow any character" (/code-review on PR #5).
+        options.User.AllowedUserNameCharacters = "";
+
+        // U1: at least 8 characters, and no composition rules. Current NIST
+        // guidance (SP 800-63B): length beats "must contain a symbol".
+        // Identity's defaults require a digit, upper, lower and a symbol.
+        options.Password.RequiredLength = 8;
+        options.Password.RequireDigit = false;
+        options.Password.RequireLowercase = false;
+        options.Password.RequireUppercase = false;
+        options.Password.RequireNonAlphanumeric = false;
+        options.Password.RequiredUniqueChars = 1;
+
+        // U8, decision C: 5 wrong passwords in a row lock the account for
+        // 5 minutes. Short on purpose, so nobody can lock a real user out
+        // for long. The demo account opts out (LockoutEnabled = false on
+        // that user, set by seed-demo).
+        options.Lockout.AllowedForNewUsers = true;
+        options.Lockout.MaxFailedAccessAttempts = 5;
+        options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(5);
+    })
+    // Store users in our database through EF Core (asp_net_users and
+    // friends, which IdentityDbContext adds to AppDbContext).
+    .AddEntityFrameworkStores<AppDbContext>()
+    // SignInManager and the token providers our own endpoints use: the same
+    // services MapIdentityApi uses inside (decision A), without its routes.
+    .AddApiEndpoints();
+
+// ---------- Authentication: who is this? ----------
+// Bearer tokens: the phone sends `Authorization: Bearer <token>` with each
+// request, and this handler turns a valid token back into the user's
+// identity (a ClaimsPrincipal: "who"). The tokens are encrypted with
+// ASP.NET Core's Data Protection keys, so the phone can't read them, only
+// send them back. IdentityConstants.BearerScheme is Identity's name for it.
+builder.Services
+    .AddAuthentication(IdentityConstants.BearerScheme)
+    .AddBearerToken(IdentityConstants.BearerScheme, options =>
+    {
+        // U6: Identity's defaults, written out so they're visible here.
+        options.BearerTokenExpiration = TimeSpan.FromHours(1);
+        options.RefreshTokenExpiration = TimeSpan.FromDays(14);
+    });
+
+// Authorization: "is this endpoint allowed for this user?". Endpoints that
+// need a signed-in user say so with .RequireAuthorization(). Finer rules
+// (admin, demo) are Jonathan's functions in Permissions.cs, called inside
+// endpoints with the user loaded from the database (U7).
+builder.Services.AddAuthorization();
+
+// CurrentUser (step 1 of every endpoint, U7) needs the current request,
+// which IHttpContextAccessor provides. Scoped: one per request.
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<CurrentUser>();
+
+// JSON: send enums as camelCase strings ("user", "admin") instead of
+// numbers (0, 1). The phone and the database then use the same words.
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)));
 
 var app = builder.Build();
+
+// Terminal commands (U15, U16): `dotnet run -- make-admin <email>` or
+// `-- seed-demo` run the command and exit, without starting the server.
+// `is { } exitCode` means "a command ran, and here's its exit code".
+if (await CommandLine.TryRunAsync(args, app.Services, Console.Out) is { } exitCode)
+{
+    return exitCode;
+}
+
+// Middleware: runs for every request, in this order, before the endpoint.
+// UseAuthentication reads the bearer token (if any) and sets HttpContext.User.
+// UseAuthorization then enforces .RequireAuthorization() on endpoints.
+app.UseAuthentication();
+app.UseAuthorization();
 
 // ---------- 2. Handle requests: endpoints ----------
 
@@ -80,8 +171,16 @@ app.MapGet("/", () => new ApiInfo("Feature Tracker API"));
 // this endpoint is public (B9). The details go to the server's log instead.
 app.MapHealthChecks("/health");
 
+// M3: /auth/register, /auth/login, /auth/refresh, /auth/demo and GET /me.
+app.MapAuthEndpoints();
+app.MapMeEndpoint();
+
 // Start the web server and block until it's stopped (Ctrl+C). The address
 // comes from Properties/launchSettings.json in development: 0.0.0.0:5080,
 // meaning every network interface, not only localhost, so the phone on your
 // Wi-Fi can reach it (B14).
 app.Run();
+
+// Program.cs returns an exit code (the commands above need one), so the
+// normal path returns 0 when the server stops.
+return 0;
