@@ -111,16 +111,16 @@ jobs:
       - name: Install
         run: npm ci
 
-      # The typecheck script first generates Expo Router's route types
-      # (`expo customize tsconfig.json`), which are gitignored and so missing
-      # from this fresh checkout. Without them, a link to a misspelled route
-      # would type-check here even though it fails on your Mac.
       # The app's types are generated from the committed OpenAPI document
       # (M5). Regenerate them here; if the result differs from the committed
       # schema.d.ts, someone forgot `npm run generate:api`.
       - name: Generated API types are up to date
         run: npm run generate:api && git diff --exit-code -- src/api/schema.d.ts
 
+      # The typecheck script first generates Expo Router's route types
+      # (`expo customize tsconfig.json`), which are gitignored and so missing
+      # from this fresh checkout. Without them, a link to a misspelled route
+      # would type-check here even though it fails on your Mac.
       - name: Type check
         run: npm run typecheck
 

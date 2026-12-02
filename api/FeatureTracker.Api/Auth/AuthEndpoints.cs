@@ -47,10 +47,16 @@ public static class AuthEndpoints
         // A route group: every endpoint below starts with /auth.
         var auth = app.MapGroup("/auth");
 
-        auth.MapPost("/register", RegisterAsync);
-        auth.MapPost("/login", LoginAsync);
-        auth.MapPost("/refresh", RefreshAsync);
-        auth.MapPost("/demo", DemoSignInAsync);
+        // .Produces<AccessTokenResponse>(200): a successful sign-in returns
+        // tokens, but the bearer handler writes that JSON, not the endpoint,
+        // so OpenAPI can't see it unless told. (Before /code-review on PR #7
+        // only /auth/demo showed a 200, and only by default.)
+        auth.MapPost("/register", RegisterAsync).Produces<AccessTokenResponse>(StatusCodes.Status200OK);
+        auth.MapPost("/login", LoginAsync).Produces<AccessTokenResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized); // wrong credentials, or locked
+        auth.MapPost("/refresh", RefreshAsync).Produces<AccessTokenResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized); // an expired or tampered refresh token
+        auth.MapPost("/demo", DemoSignInAsync).Produces<AccessTokenResponse>(StatusCodes.Status200OK);
 
         return app;
     }

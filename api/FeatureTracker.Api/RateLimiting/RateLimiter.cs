@@ -1,6 +1,9 @@
 using System.Data;
 using System.Data.Common;
+using System.Reflection;
 using FeatureTracker.Api.Data;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -60,7 +63,10 @@ public sealed class RateLimiter(AppDbContext db, TimeProvider clock)
     /// Counts one <paramref name="action"/> for <paramref name="subject"/> if
     /// it's under the limit. A refused attempt counts nothing (S14).
     /// </summary>
-    public async Task<RateLimitResult> TryConsumeAsync(string subject, RateLimitAction action)
+    public Task<RateLimitResult> TryConsumeAsync(string subject, RateLimitAction action) =>
+        TryConsumeAsync(subject, action, attemptsLeft: 2);
+
+    private async Task<RateLimitResult> TryConsumeAsync(string subject, RateLimitAction action, int attemptsLeft)
     {
         var limit = RateLimits.For(action);
 
@@ -93,7 +99,17 @@ public sealed class RateLimiter(AppDbContext db, TimeProvider clock)
         read.CommandText = "SELECT window_start FROM rate_limit_counters WHERE subject = @subject AND action = @action";
         Add(read, "subject", subject);
         Add(read, "action", RateLimits.ToDb(action));
-        var windowStart = (DateTime)(await read.ExecuteScalarAsync())!; // Npgsql reads timestamptz as UTC DateTime
+
+        // The row was refused a moment ago, but it may be gone now (a cleanup,
+        // a manual delete). Then there's nothing to wait for: try the whole
+        // thing once more, instead of forcing a null into a DateTime, which
+        // threw and became a 500 (/code-review on PR #7).
+        if (await read.ExecuteScalarAsync() is not DateTime windowStart) // Npgsql reads timestamptz as a UTC DateTime
+        {
+            return attemptsLeft > 1
+                ? await TryConsumeAsync(subject, action, attemptsLeft - 1)
+                : new RateLimitResult.Refused(TimeSpan.Zero);
+        }
 
         var retryAfter = new DateTimeOffset(windowStart, TimeSpan.Zero) + limit.Window - now;
         return new RateLimitResult.Refused(retryAfter < TimeSpan.Zero ? TimeSpan.Zero : retryAfter);
@@ -145,8 +161,19 @@ public static class RateLimitResponses
 /// other refusals. A concrete public type (not just IResult) so endpoints can
 /// list it in their <c>Results&lt;…&gt;</c> return types.
 /// </summary>
-public sealed class TooManyRequestsHttpResult(TimeSpan retryAfter) : IResult
+/// <remarks>
+/// <c>IEndpointMetadataProvider</c>: an endpoint whose return type includes
+/// this result tells OpenAPI "this can answer 429 with a problem body", so
+/// the app's generated types know too. Without it, /auth/register and
+/// /auth/demo returned 429s their OpenAPI description didn't mention
+/// (/code-review on PR #7). The built-in results (Ok, NotFound, …) do the same.
+/// </remarks>
+public sealed class TooManyRequestsHttpResult(TimeSpan retryAfter) : IResult, IEndpointMetadataProvider
 {
+    public static void PopulateMetadata(MethodInfo method, EndpointBuilder builder) =>
+        builder.Metadata.Add(new ProducesResponseTypeMetadata(
+            StatusCodes.Status429TooManyRequests, typeof(ProblemDetails), ["application/problem+json"]));
+
     public TimeSpan RetryAfter => retryAfter;
 
     public Task ExecuteAsync(HttpContext httpContext)

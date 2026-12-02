@@ -27,6 +27,16 @@ export class ApiNotConfiguredError extends Error {
   }
 }
 
+const NETWORK_ERROR = "Couldn't reach the API. Check that it's running and that your phone is on the same Wi-Fi.";
+
+/**
+ * The message for an error thrown before the API answered: no address
+ * configured, or no network. Shared by sign-in (M3) and submit (M5).
+ */
+export function describeFetchError(error: unknown): string {
+  return error instanceof ApiNotConfiguredError ? error.message : NETWORK_ERROR;
+}
+
 function baseUrl(): string {
   const url = getApiUrl();
   if (url === null) {

@@ -6,7 +6,7 @@
 // these types, and `npm run typecheck` points at every screen that needs
 // updating. Before, a mismatch would only show up at runtime, on the phone.
 
-import { apiFetch, readFieldErrors, readProblemDetail } from "@/api/client";
+import { apiFetch, describeFetchError, readFieldErrors, readProblemDetail, SignedOutError } from "@/api/client";
 import type { components } from "@/api/schema";
 
 type Schemas = components["schemas"];
@@ -66,10 +66,21 @@ export type SubmitResult =
 
 /** POST /requests. Every refusal comes back as a result, never an exception. */
 export async function submitRequest(title: string, description: string): Promise<SubmitResult> {
-  const response = await apiFetch("/requests", {
-    method: "POST",
-    body: JSON.stringify({ title, description }),
-  });
+  let response: Response;
+  try {
+    response = await apiFetch("/requests", {
+      method: "POST",
+      body: JSON.stringify({ title, description }),
+    });
+  } catch (error) {
+    // The session ended (the refresh failed too, M3's U19): sign in again.
+    if (error instanceof SignedOutError) {
+      return { ok: false, fieldErrors: {}, message: error.message, signInNeeded: true };
+    }
+    // No network, or no API address: fetch throws instead of answering.
+    // Without this, the form's button spun forever (/code-review on PR #7).
+    return { ok: false, fieldErrors: {}, message: describeFetchError(error) };
+  }
 
   switch (response.status) {
     case 201:

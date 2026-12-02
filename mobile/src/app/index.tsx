@@ -29,6 +29,10 @@ const filters: { value: StatusFilter; label: string }[] = [
 
 export default function BoardScreen() {
   const [filter, setFilter] = useState<StatusFilter>("active");
+  // True only while a pull to refresh that YOU started is running. The
+  // query's own isRefetching is also true for background refreshes (after a
+  // submit, say), which showed the spinner unasked (/code-review on PR #7).
+  const [pulling, setPulling] = useState(false);
   const { state } = useAuth();
 
   // useInfiniteQuery: TanStack Query's tool for "load page 1, then 2, …".
@@ -77,8 +81,12 @@ export default function BoardScreen() {
         }
       }}
       // Pull to refresh: refetches the loaded pages.
-      refreshing={query.isRefetching && !query.isFetchingNextPage}
-      onRefresh={() => void query.refetch()}
+      refreshing={pulling}
+      onRefresh={async () => {
+        setPulling(true);
+        await query.refetch();
+        setPulling(false);
+      }}
       ListHeaderComponent={
         <View style={styles.header}>
           <Text accessibilityRole="header" style={styles.title}>
@@ -96,7 +104,7 @@ export default function BoardScreen() {
         </View>
       }
       ListEmptyComponent={<EmptyState query={query} />}
-      ListFooterComponent={query.isFetchingNextPage ? <ActivityIndicator style={styles.footer} /> : undefined}
+      ListFooterComponent={<Footer query={query} />}
     />
   );
 }
@@ -138,6 +146,26 @@ function RequestRow({ request }: { request: RequestSummary }) {
       </View>
     </Pressable>
   );
+}
+
+// Below the last row: a spinner while the next page loads, or, if loading it
+// failed, a message and Retry. Without this, a failed page 2 looked like
+// the end of the list (/code-review on PR #7).
+function Footer({ query }: { query: UseInfiniteQueryResult<unknown> }) {
+  if (query.isFetchingNextPage) {
+    return <ActivityIndicator style={styles.footer} />;
+  }
+  if (query.isFetchNextPageError) {
+    return (
+      <View style={styles.empty}>
+        <Text style={styles.problem}>Couldn&apos;t load more requests.</Text>
+        <Pressable accessibilityRole="button" onPress={() => void query.fetchNextPage()}>
+          <Text style={styles.link}>Retry</Text>
+        </Pressable>
+      </View>
+    );
+  }
+  return null;
 }
 
 function EmptyState({ query }: { query: UseInfiniteQueryResult<unknown> }) {

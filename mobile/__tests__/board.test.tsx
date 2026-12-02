@@ -83,6 +83,48 @@ test("loads the next page near the end, and drops a request already shown", asyn
   expect(api.calls.some((c) => c.path === "/requests?page=2")).toBe(true);
 });
 
+test("if the next page fails, it says so with Retry", async () => {
+  // /code-review on PR #7: a failed page 2 used to look like the end of the list.
+  let page2Works = false;
+  fakeApi({
+    ...health,
+    "GET /requests?page=1": () => respond(200, page(1, [row(1, "First")], true)),
+    "GET /requests?page=2": () => (page2Works ? respond(200, page(2, [row(2, "Second")])) : respond(500)),
+  });
+  await renderWithProviders(<BoardScreen />);
+  await screen.findByText("First");
+
+  await fireEvent(screen.getByTestId("board"), "onEndReached");
+  expect(await screen.findByText("Couldn't load more requests.")).toBeTruthy();
+
+  page2Works = true;
+  await fireEvent.press(screen.getByText("Retry"));
+
+  expect(await screen.findByText("Second")).toBeTruthy();
+});
+
+test("a background refresh doesn't show the pull-to-refresh spinner", async () => {
+  // /code-review on PR #7: refreshing was tied to ANY refetch, so the
+  // spinner appeared after a submit without the user pulling.
+  //
+  // The refetch is held open (a response that never arrives), so the check
+  // happens while it's really in progress. Checking right after starting it
+  // would pass even without the fix: React hadn't re-rendered yet. (This
+  // test's first version did exactly that.)
+  let calls = 0;
+  const api = fakeApi({
+    ...health,
+    "GET /requests?page=1": () => (++calls === 1 ? respond(200, page(1, [row(1, "First")])) : new Promise(() => {})),
+  });
+  const { queryClient } = await renderWithProviders(<BoardScreen />);
+  await screen.findByText("First");
+
+  void queryClient.invalidateQueries({ queryKey: ["requests"] }); // what a submit does
+  await waitFor(() => expect(api.calls.filter((c) => c.path === "/requests?page=1")).toHaveLength(2));
+
+  expect(screen.getByTestId("board").props.refreshing).toBe(false);
+});
+
 test("stops asking when there are no more pages", async () => {
   const api = fakeApi({ ...health, "GET /requests?page=1": () => respond(200, page(1, [row(1, "Only one")], false)) });
   await renderWithProviders(<BoardScreen />);

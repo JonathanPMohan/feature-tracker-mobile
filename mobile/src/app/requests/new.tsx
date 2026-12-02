@@ -39,17 +39,22 @@ export default function NewRequestScreen() {
     setFieldErrors({});
     // The API checks everything (S8, S12); the app shows what it says.
     const result = await submitRequest(title, description);
-    setBusy(false);
 
     if (result.ok) {
+      // `busy` stays true: the button stays disabled until this screen is
+      // gone. Re-enabling it here let a second tap create a duplicate
+      // while the board refreshed (/code-review on PR #7).
+      //
       // S11: every cached board list is now out of date. Invalidating
-      // ["requests"] marks them all stale, so the board refetches.
-      await queryClient.invalidateQueries({ queryKey: ["requests"] });
+      // ["requests"] marks them all stale so the board refetches. `void`:
+      // don't wait for that before moving on.
+      void queryClient.invalidateQueries({ queryKey: ["requests"] });
       // replace, not push: Back from the new request goes to the board,
       // not back to an emptied form.
       router.replace({ pathname: "/requests/[id]", params: { id: result.id } });
       return;
     }
+    setBusy(false);
     setFieldErrors(result.fieldErrors);
     setMessage(result.message);
     if (result.signInNeeded) {
@@ -59,7 +64,10 @@ export default function NewRequestScreen() {
 
   return (
     <FormScreen>
-      <FormField label="Title" value={title} onChangeText={setTitle} error={fieldErrors.title} maxLength={120} />
+      {/* No maxLength: it counts UTF-16 units, so 61 emoji would hit "120"
+          and could be cut mid-emoji. The API counts characters properly and
+          its error shows under the field (/code-review on PR #7). */}
+      <FormField label="Title" value={title} onChangeText={setTitle} error={fieldErrors.title} />
       <FormField
         label="Description"
         value={description}

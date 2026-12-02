@@ -115,6 +115,50 @@ describe("the submit form", () => {
     expect(api.calls.find((c) => c.path === "/requests")?.body).toEqual({ title: "Dark mode", description: "Please." });
   });
 
+  test("after a successful submit, a second tap sends nothing", async () => {
+    // /code-review on PR #7: the button came back while the board refreshed,
+    // and a second tap created a duplicate request.
+    const { api } = await openFormSignedIn({ "POST /requests": () => respond(201, { id: 42 }) });
+    await fireEvent.changeText(screen.getByLabelText("Title"), "Dark mode");
+    await fireEvent.changeText(screen.getByLabelText("Description"), "Please.");
+
+    await fireEvent.press(screen.getByText("Submit"));
+    await waitFor(() => expect(router.replace).toHaveBeenCalled());
+    // The screen is still showing (the stand-in router doesn't navigate),
+    // so the button can be tapped again, if it's enabled.
+    await fireEvent.press(screen.getByRole("button"));
+
+    expect(api.calls.filter((c) => c.method === "POST" && c.path === "/requests")).toHaveLength(1);
+  });
+
+  test("with no network, it says so and the button works again", async () => {
+    // /code-review on PR #7: the button spun forever with no message.
+    await openFormSignedIn({
+      "POST /requests": () => {
+        throw new TypeError("Network request failed");
+      },
+    });
+    await fireEvent.changeText(screen.getByLabelText("Title"), "Dark mode");
+
+    await fireEvent.press(screen.getByText("Submit"));
+
+    expect(await screen.findByText(/Couldn't reach the API/)).toBeTruthy();
+    expect(screen.getByText("Submit")).toBeTruthy(); // the label is back: not spinning
+  });
+
+  test("if the session ended, it offers sign-in", async () => {
+    // The refresh failed too (M3's U19): the right message, not "no network".
+    await openFormSignedIn({
+      "POST /requests": () => respond(401),
+      "POST /auth/refresh": () => respond(401),
+    });
+    await fireEvent.changeText(screen.getByLabelText("Title"), "Dark mode");
+
+    await fireEvent.press(screen.getByText("Submit"));
+
+    expect(await screen.findByText("Sign in to submit a request.")).toBeTruthy();
+  });
+
   test("the rate limit's message is shown", async () => {
     // S12: the API's "Try again in N minutes."
     await openFormSignedIn({ "POST /requests": () => respond(429, { detail: "Try again in 42 minutes." }) });
