@@ -73,6 +73,13 @@ jobs:
       - name: Build
         run: dotnet build api/FeatureTracker.slnx --no-restore --configuration Release
 
+      # The build rewrites api/openapi/FeatureTracker.Api.json from the C#
+      # code (M5). If that changed anything, the committed copy was stale:
+      # someone changed an endpoint or a record and didn't commit the new
+      # document. --exit-code makes git diff fail the step when it differs.
+      - name: OpenAPI document is up to date
+        run: git diff --exit-code -- api/openapi
+
       # ALL tests, not only Unit/ as in the hook (G3). From M2, that includes
       # the integration tests against a real Postgres.
       - name: Test
@@ -103,6 +110,12 @@ jobs:
       # test what's committed, never quietly upgrade anything.
       - name: Install
         run: npm ci
+
+      # The app's types are generated from the committed OpenAPI document
+      # (M5). Regenerate them here; if the result differs from the committed
+      # schema.d.ts, someone forgot `npm run generate:api`.
+      - name: Generated API types are up to date
+        run: npm run generate:api && git diff --exit-code -- src/api/schema.d.ts
 
       # The typecheck script first generates Expo Router's route types
       # (`expo customize tsconfig.json`), which are gitignored and so missing

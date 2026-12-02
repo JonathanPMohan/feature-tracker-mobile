@@ -21,21 +21,13 @@ jest.mock("expo-secure-store", () => require("../test-utils/secureStoreMock"));
 // state updates spill past the end of its test and break the next test's
 // render (found the hard way while writing these).
 
-// expo-router needs a real navigator to run. These tests check the screens,
-// not navigation, so Link becomes plain text and router's methods become
-// mocks the tests can inspect.
-jest.mock("expo-router", () => {
-  const { Text } = require("react-native");
-  return {
-    Link: ({ children }: { children: ReactNode }) => <Text>{children}</Text>,
-    router: { dismissTo: jest.fn() },
-  };
-});
-const { router } = jest.requireMock("expo-router") as { router: { dismissTo: jest.Mock } };
+// expo-router: the shared stand-in (test-utils/expoRouterMock.tsx).
+jest.mock("expo-router", () => require("../test-utils/expoRouterMock"));
+const { router, resetRouterMock } = jest.requireMock("expo-router") as typeof import("../test-utils/expoRouterMock");
 
 beforeEach(() => {
   reset();
-  router.dismissTo.mockClear();
+  resetRouterMock();
 });
 
 const me = (overrides: object = {}) => ({

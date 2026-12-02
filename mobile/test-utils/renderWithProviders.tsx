@@ -1,0 +1,28 @@
+// Renders a screen inside the same providers the app's root layout has
+// (TanStack Query, then auth), with settings suited to tests.
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render } from "@testing-library/react-native";
+import type { ReactElement } from "react";
+
+import { AuthProvider } from "@/auth/AuthContext";
+
+export async function renderWithProviders(ui: ReactElement) {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false, // a failed request fails at once, instead of retrying 3 times with delays
+        gcTime: Infinity, // no cleanup timers left running after a test ends
+      },
+    },
+  });
+
+  const result = await render(
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>{ui}</AuthProvider>
+    </QueryClientProvider>,
+  );
+
+  // The client too, so a test can check what was invalidated.
+  return { ...result, queryClient };
+}

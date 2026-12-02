@@ -20,6 +20,8 @@ using FeatureTracker.Api;
 using FeatureTracker.Api.Auth;
 using FeatureTracker.Api.Commands;
 using FeatureTracker.Api.Data;
+using FeatureTracker.Api.RateLimiting;
+using FeatureTracker.Api.Requests;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -131,10 +133,32 @@ builder.Services.AddAuthorization();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<CurrentUser>();
 
-// JSON: send enums as camelCase strings ("user", "admin") instead of
-// numbers (0, 1). The phone and the database then use the same words.
+// JSON: send enums as snake_case strings ("user", "admin", "in_progress")
+// instead of numbers (0, 1, 2). The phone, the database and the CHECKs then
+// use the same words. (M3 used camelCase, which would have sent
+// RequestStatus.InProgress as "inProgress"; changed in M5.)
 builder.Services.ConfigureHttpJsonOptions(options =>
-    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)));
+{
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower));
+
+    // Numbers must be JSON numbers. ASP.NET Core's default also accepts
+    // "42" (a string) for a number, and the OpenAPI document then describes
+    // every id as "integer or string", which the app's generated types would
+    // copy as `number | string`. Strict: an id is a number.
+    options.SerializerOptions.NumberHandling = JsonNumberHandling.Strict;
+});
+
+// M5: the clock (the rate limiter reads it; tests replace it with a fake
+// one), the rate limiter, and the board's queries. Scoped, like AppDbContext,
+// which they use.
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddScoped<RateLimiter>();
+builder.Services.AddScoped<RequestQueries>();
+
+// OpenAPI: the API describes its own endpoints and types (served at
+// /openapi/v1.json, and written to api/openapi/ on every build). The app's
+// TypeScript types are generated from it (M5).
+builder.Services.AddOpenApi();
 
 var app = builder.Build();
 
@@ -174,6 +198,13 @@ app.MapHealthChecks("/health");
 // M3: /auth/register, /auth/login, /auth/refresh, /auth/demo and GET /me.
 app.MapAuthEndpoints();
 app.MapMeEndpoint();
+
+// M5: the board, a request's page, and submitting.
+app.MapBrowseEndpoints();
+app.MapSubmitRequestEndpoint();
+
+// GET /openapi/v1.json: the API's description, as JSON.
+app.MapOpenApi();
 
 // Start the web server and block until it's stopped (Ctrl+C). The address
 // comes from Properties/launchSettings.json in development: 0.0.0.0:5080,

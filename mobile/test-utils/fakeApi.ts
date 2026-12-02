@@ -17,7 +17,9 @@ export type FakeRequest = {
 };
 
 type FakeResponse = { status: number; ok: boolean; json: () => Promise<unknown> };
-type Route = (request: FakeRequest) => FakeResponse;
+// A route answers at once, or later (a Promise): a Promise that never
+// settles holds a request open, to test what a screen shows meanwhile.
+type Route = (request: FakeRequest) => FakeResponse | Promise<FakeResponse>;
 
 /** A response with a status and an optional JSON body. */
 export function respond(status: number, body: unknown = {}): FakeResponse {
@@ -46,7 +48,7 @@ export function fakeApi(routes: Record<string, Route>) {
     if (route === undefined) {
       throw new Error(`fakeApi: no route for ${method} ${path}`);
     }
-    return route(request) as unknown as Response;
+    return (await route(request)) as unknown as Response;
   });
 
   process.env.EXPO_PUBLIC_API_URL = API_URL;

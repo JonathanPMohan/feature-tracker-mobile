@@ -11,8 +11,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import {
-  ApiNotConfiguredError,
   apiFetch,
+  describeFetchError,
   readFieldErrors,
   readProblemDetail,
   SignedOutError,
@@ -55,8 +55,6 @@ type AuthContextValue = {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const NETWORK_ERROR = "Couldn't reach the API. Check that it's running and that your phone is on the same Wi-Fi.";
-
 // The three ways asking /me can end. Keeping "couldn't ask" separate from
 // "the answer was no" is the point: before the review fix, both looked
 // like "signed out", while the tokens stayed on the phone.
@@ -64,11 +62,6 @@ type MeResult =
   | { kind: "user"; user: Me }
   | { kind: "signedOut"; message?: string } // the tokens don't work (any more)
   | { kind: "unreachable"; message: string }; // no answer; the tokens may be fine
-
-/** The message for an error thrown before the API answered. */
-function messageFor(error: unknown): string {
-  return error instanceof ApiNotConfiguredError ? error.message : NETWORK_ERROR;
-}
 
 async function askMe(): Promise<MeResult> {
   try {
@@ -88,7 +81,7 @@ async function askMe(): Promise<MeResult> {
       // U19: the refresh failed too. apiFetch already deleted the tokens.
       return { kind: "signedOut", message: error.message };
     }
-    return { kind: "unreachable", message: messageFor(error) };
+    return { kind: "unreachable", message: describeFetchError(error) };
   }
 }
 
@@ -138,7 +131,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           { anonymous: true },
         );
       } catch (error) {
-        return { ok: false, fieldErrors: {}, message: messageFor(error) };
+        return { ok: false, fieldErrors: {}, message: describeFetchError(error) };
       }
 
       if (response.status === 400) {

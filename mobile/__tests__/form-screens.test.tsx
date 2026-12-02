@@ -13,37 +13,30 @@
 // The layout itself is checked by hand on the iPhone (the milestone's
 // manual checklist), or by a simulator UI test if we add one later.
 
-import { render, screen } from "@testing-library/react-native";
-import type { ComponentType, ReactNode } from "react";
+import { screen } from "@testing-library/react-native";
+import type { ComponentType } from "react";
 
 import SignInScreen from "@/app/sign-in";
+import NewRequestScreen from "@/app/requests/new";
 import SignUpScreen from "@/app/sign-up";
-import { AuthProvider } from "@/auth/AuthContext";
 import { FORM_SCREEN_TEST_ID } from "@/components/FormScreen";
 
-jest.mock("expo-secure-store", () => require("../test-utils/secureStoreMock"));
-jest.mock("expo-router", () => {
-  const { Text } = require("react-native");
-  return {
-    Link: ({ children }: { children: ReactNode }) => <Text>{children}</Text>,
-    router: { dismissTo: jest.fn() },
-  };
-});
+import { renderWithProviders } from "../test-utils/renderWithProviders";
 
-// Every screen with a form. A new one (M5's "new request") gets added here.
+jest.mock("expo-secure-store", () => require("../test-utils/secureStoreMock"));
+jest.mock("expo-router", () => require("../test-utils/expoRouterMock"));
+
+// Every screen with a form. Each new one gets added here.
 const formScreens: [string, ComponentType][] = [
   ["sign-in", SignInScreen],
   ["sign-up", SignUpScreen],
+  ["new request", NewRequestScreen], // M5 (shown as a visitor here: the sign-in prompt is inside FormScreen too)
 ];
 
 // test.each: one test per row, like xUnit's [Theory] + [InlineData].
 // %s is replaced by the row's first value, so each test is named.
 test.each(formScreens)("%s scrolls inside FormScreen, inset below the header and above the keyboard", async (_name, Screen) => {
-  await render(
-    <AuthProvider>
-      <Screen />
-    </AuthProvider>,
-  );
+  await renderWithProviders(<Screen />);
 
   // getByTestId throws if the screen has no FormScreen at all.
   const scrollView = screen.getByTestId(FORM_SCREEN_TEST_ID);
@@ -57,11 +50,7 @@ test.each(formScreens)("%s scrolls inside FormScreen, inset below the header and
 test("the first field is inside the form's scroll container", async () => {
   // A second guard: the Email field must live inside FormScreen, not be
   // placed above it, where the header could cover it again.
-  await render(
-    <AuthProvider>
-      <SignInScreen />
-    </AuthProvider>,
-  );
+  await renderWithProviders(<SignInScreen />);
 
   const scrollView = screen.getByTestId(FORM_SCREEN_TEST_ID);
   const email = screen.getByLabelText("Email");

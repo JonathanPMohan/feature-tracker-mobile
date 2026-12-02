@@ -46,7 +46,8 @@ export default function SignUpScreen() {
         error={fieldErrors.displayName}
         textContentType="name"
         autoComplete="name"
-        maxLength={50}
+        // No maxLength: it counts UTF-16 units, not characters (see the
+        // submit form). The API's 50-character error shows under the field.
       />
       <FormField
         label="Email"

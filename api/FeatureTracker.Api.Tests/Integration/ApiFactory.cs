@@ -1,3 +1,5 @@
+using System.Net;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -49,6 +51,9 @@ public sealed class ApiFactory(string connectionString, Action<IServiceCollectio
         // when the first AppDbContext is created.
         builder.UseSetting("ConnectionStrings:Default", connectionString);
 
+        // Give every test request a client IP address (see TestClientIp below).
+        builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, TestClientIp>());
+
         // ConfigureTestServices runs after Program.cs's registrations, so a
         // service registered here replaces the app's own.
         if (configureServices is not null)
@@ -56,4 +61,43 @@ public sealed class ApiFactory(string connectionString, Action<IServiceCollectio
             builder.ConfigureTestServices(configureServices);
         }
     }
+}
+
+/// <summary>
+/// Sets each test request's client IP address, which the per-IP rate limits
+/// read (M5, S17). In-memory test requests have no address at all, so
+/// without this every registration in every test would share one
+/// <c>ip:unknown</c> counter and hit the 5-per-hour sign-up limit.
+/// </summary>
+/// <remarks>
+/// A test that needs a specific address sends it in the test-only header
+/// <c>X-Test-Client-IP</c>; every other request gets a random one. This
+/// exists only in the test project: the real API never reads any header
+/// for the IP, which is the point of S17.
+/// <para>
+/// An <c>IStartupFilter</c> adds middleware at the very start of the app's
+/// pipeline, before anything else reads the request.
+/// </para>
+/// </remarks>
+internal sealed class TestClientIp : IStartupFilter
+{
+    public const string Header = "X-Test-Client-IP";
+
+    public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+    {
+        app.Use((context, nextMiddleware) =>
+        {
+            context.Connection.RemoteIpAddress =
+                context.Request.Headers.TryGetValue(Header, out var value) && IPAddress.TryParse(value, out var address)
+                    ? address
+                    : RandomAddress();
+            return nextMiddleware(context);
+        });
+        next(app);
+    };
+
+    // 198.18.0.0/15 is reserved for testing (RFC 2544), so these never
+    // look like a real client.
+    private static IPAddress RandomAddress() =>
+        new([198, (byte)(18 + Random.Shared.Next(2)), (byte)Random.Shared.Next(256), (byte)Random.Shared.Next(1, 255)]);
 }
