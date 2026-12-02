@@ -63,7 +63,14 @@ public sealed class RateLimiter(AppDbContext db, TimeProvider clock)
     public async Task<RateLimitResult> TryConsumeAsync(string subject, RateLimitAction action)
     {
         var limit = RateLimits.For(action);
-        var now = clock.GetUtcNow();
+
+        // Postgres keeps timestamps to the microsecond; .NET to 100
+        // nanoseconds. Rounding "now" down to whole microseconds first means
+        // the window_start the database stores is exactly the `now` used
+        // here, so the retry time comes out exact. (Found by CI: on Linux,
+        // UtcNow has 100 ns resolution and the retry came out 600 ns short;
+        // on macOS, UtcNow has only microseconds, so it never showed.)
+        var now = ToMicroseconds(clock.GetUtcNow());
 
         var connection = await OpenConnectionAsync();
         await using var consume = connection.CreateCommand();
@@ -91,6 +98,9 @@ public sealed class RateLimiter(AppDbContext db, TimeProvider clock)
         var retryAfter = new DateTimeOffset(windowStart, TimeSpan.Zero) + limit.Window - now;
         return new RateLimitResult.Refused(retryAfter < TimeSpan.Zero ? TimeSpan.Zero : retryAfter);
     }
+
+    private static DateTimeOffset ToMicroseconds(DateTimeOffset time) =>
+        new(time.Ticks - time.Ticks % TimeSpan.TicksPerMicrosecond, time.Offset);
 
     // Uses the DbContext's own connection (opened once; EF closes it when the
     // request's DbContext is disposed). Plain ADO.NET, not EF Core: the SQL is

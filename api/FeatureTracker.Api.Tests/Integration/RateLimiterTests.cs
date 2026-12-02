@@ -10,7 +10,12 @@ namespace FeatureTracker.Api.Tests.Integration;
 public sealed class RateLimiterTests(PostgresFixture fixture) : IAsyncDisposable
 {
     // A fake clock, so "an hour later" takes no time (S18, M3's FakeTimeProvider).
-    private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
+    // It starts at the real current time plus 7 ticks (700 nanoseconds), so
+    // the time ALWAYS has detail finer than Postgres's microseconds. On
+    // macOS, UtcNow never does, and a rounding bug only showed in CI on
+    // Linux; with the extra ticks it shows on every machine.
+    private readonly FakeTimeProvider _clock = new(
+        new DateTimeOffset(DateTimeOffset.UtcNow.Ticks - DateTimeOffset.UtcNow.Ticks % TimeSpan.TicksPerMicrosecond + 7, TimeSpan.Zero));
     private ApiFactory? _factory;
 
     private ApiFactory Factory => _factory ??=
