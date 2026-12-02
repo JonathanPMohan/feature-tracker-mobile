@@ -1,4 +1,5 @@
 using FeatureTracker.Api.Data;
+using FeatureTracker.Api.RateLimiting;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
@@ -58,10 +59,12 @@ public static class AuthEndpoints
     // The endpoint's parameters are filled in by ASP.NET Core: `request`
     // from the JSON body, the rest from the registered services (primer,
     // section 7).
-    private static async Task<Results<EmptyHttpResult, ValidationProblem>> RegisterAsync(
+    private static async Task<Results<EmptyHttpResult, ValidationProblem, TooManyRequestsHttpResult>> RegisterAsync(
         RegisterRequest request,
         UserManager<AppUser> users,
-        SignInManager<AppUser> signIn)
+        SignInManager<AppUser> signIn,
+        RateLimiter rateLimiter,
+        HttpContext httpContext)
     {
         // The five steps (CLAUDE.md):
         // 1. Who is this?        Anyone: registering needs no account.
@@ -73,7 +76,14 @@ public static class AuthEndpoints
             return TypedResults.ValidationProblem(errors);
         }
 
-        // 4. Under the rate limit?  M5: 5 sign-ups per hour per IP (PLAN.md).
+        // 4. Under the rate limit? 5 sign-ups per hour per IP (S17). The IP
+        //    comes from the connection, never a header (RateLimitSubject).
+        var limit = await rateLimiter.TryConsumeAsync(
+            RateLimitSubject.ForIp(httpContext.Connection.RemoteIpAddress), RateLimitAction.SignUp);
+        if (limit is RateLimitResult.Refused refused)
+        {
+            return RateLimitResponses.TooManyRequests(refused.RetryAfter);
+        }
 
         // 5. Do it. Role and IsDemo aren't set here, and can't be (U11):
         //    a new AppUser starts as Role.User, not demo, and the database
@@ -186,13 +196,24 @@ public static class AuthEndpoints
     }
 
     // ---------- POST /auth/demo (U21, decision D) ----------
-    private static async Task<Results<EmptyHttpResult, ProblemHttpResult>> DemoSignInAsync(
+    private static async Task<Results<EmptyHttpResult, ProblemHttpResult, TooManyRequestsHttpResult>> DemoSignInAsync(
         AppDbContext db,
-        SignInManager<AppUser> signIn)
+        SignInManager<AppUser> signIn,
+        RateLimiter rateLimiter,
+        HttpContext httpContext)
     {
         // No input at all, on purpose: this endpoint can only ever sign into
         // the one account marked IsDemo. There's nothing to pass that could
-        // point it at anyone else. (M5 adds a rate limit.)
+        // point it at anyone else.
+
+        // 20 demo sign-ins per hour per IP (S17, decision B).
+        var limit = await rateLimiter.TryConsumeAsync(
+            RateLimitSubject.ForIp(httpContext.Connection.RemoteIpAddress), RateLimitAction.DemoSignIn);
+        if (limit is RateLimitResult.Refused refused)
+        {
+            return RateLimitResponses.TooManyRequests(refused.RetryAfter);
+        }
+
         var demo = await db.Users.SingleOrDefaultAsync(u => u.IsDemo);
         if (demo is null)
         {

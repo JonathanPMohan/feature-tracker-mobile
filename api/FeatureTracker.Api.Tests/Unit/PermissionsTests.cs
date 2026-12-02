@@ -33,4 +33,22 @@ public class PermissionsTests
 
         Assert.True(Permissions.CanBecomeAdmin(admin));
     }
+
+    // CanSubmitRequest (M5): the four rows from the spec's table.
+    [Fact]
+    public void A_visitor_cant_submit()
+    {
+        Assert.False(Permissions.CanSubmitRequest(null));
+    }
+
+    [Theory]
+    [InlineData(UserRole.User, false)]  // a signed-in user
+    [InlineData(UserRole.Admin, false)] // an admin
+    [InlineData(UserRole.User, true)]   // the demo account: reviewers need to try submitting
+    public void Any_signed_in_account_can_submit(UserRole role, bool isDemo)
+    {
+        var user = new AppUser { Role = role, IsDemo = isDemo };
+
+        Assert.True(Permissions.CanSubmitRequest(user));
+    }
 }

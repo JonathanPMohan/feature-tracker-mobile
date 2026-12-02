@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using FeatureTracker.Api.Data;
 
 namespace FeatureTracker.Api;
@@ -26,5 +27,17 @@ public static class Permissions
     public static bool CanBecomeAdmin(AppUser user)
     {
         return !user.IsDemo;
+    }
+
+    /// <summary>
+    /// May this user submit a feature request? Asked by POST /requests (M5).
+    /// </summary>
+    /// <remarks>
+    /// Expected results (docs/specs/m5-submit-and-browse.md): visitor
+    /// (null) false; signed-in user, admin and the demo account true.
+    /// </remarks>
+    public static bool CanSubmitRequest([NotNullWhen(true)] AppUser? user)
+    {
+        return user is not null;
     }
 }

@@ -1,56 +1,180 @@
-// The home screen. With Expo Router, every file in src/app/ is a screen, and
-// its path is its route: this file is "/", like app/page.tsx in Next.js.
-// M5 replaces this placeholder with the board.
+// The board: route "/", like app/page.tsx in your old project (M5, S1–S4).
+//
+// A FlatList of requests that loads the next page as you near the end
+// (decision A: infinite scroll on top of the API's ?page=N), with a status
+// filter and pull to refresh. Anyone can browse; signing in is only needed
+// to submit (U17).
 
-// React Native has no HTML. Instead of <div> and <p>, you use components that
-// map to native iOS and Android views:
-//   <View>  ≈ <div>   a box for layout
-//   <Text>  ≈ <p>     ALL text must be inside <Text>; a bare string in a
-//                     <View> is an error, unlike in a <div>
-import { StyleSheet, Text, View } from "react-native";
+import { useInfiniteQuery, type UseInfiniteQueryResult } from "@tanstack/react-query";
+import { router } from "expo-router";
+import { useMemo, useState } from "react";
+import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
+import { fetchRequestPage, statusLabels, type RequestSummary, type StatusFilter } from "@/api/requests";
+import { useAuth } from "@/auth/AuthContext";
 import { ApiStatus } from "@/components/ApiStatus";
 import { AuthStatus } from "@/components/AuthStatus";
+import { StatusBadge } from "@/components/StatusBadge";
+import { timeAgo, votes } from "@/format";
 
-// A route file's default export is the screen, as in Next.js.
-export default function HomeScreen() {
+// The filter chips, in order. "Active" is the API's default (old decision A).
+const filters: { value: StatusFilter; label: string }[] = [
+  { value: "active", label: "Active" },
+  ...(Object.keys(statusLabels) as (keyof typeof statusLabels)[]).map((status) => ({
+    value: status,
+    label: statusLabels[status],
+  })),
+  { value: "all", label: "All" },
+];
+
+export default function BoardScreen() {
+  const [filter, setFilter] = useState<StatusFilter>("active");
+  const { state } = useAuth();
+
+  // useInfiniteQuery: TanStack Query's tool for "load page 1, then 2, …".
+  // The queryKey identifies this list in the cache: each filter is its own
+  // list, and invalidating ["requests"] (after a submit) refreshes them all.
+  const query = useInfiniteQuery({
+    queryKey: ["requests", filter],
+    queryFn: ({ pageParam }) => fetchRequestPage(filter, pageParam),
+    initialPageParam: 1,
+    // undefined means "no more pages": the list stops asking.
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+  });
+
+  // Decision A's catch: votes can change between loading page 1 and page 2,
+  // so a request can move and come back on the next page. Drop any id
+  // already shown. (One skipped by a move shows after pull to refresh.)
+  const requests = useMemo(() => {
+    const seen = new Set<number>();
+    const all: RequestSummary[] = [];
+    for (const page of query.data?.pages ?? []) {
+      for (const item of page.items) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          all.push(item);
+        }
+      }
+    }
+    return all;
+  }, [query.data]);
+
   return (
-    <View style={styles.container}>
-      {/* accessibilityRole="header" tells VoiceOver this is a heading, the
-          way <h1> does on the web. The test finds the title by this role,
-          so the test also proves the screen is accessible. */}
-      <Text accessibilityRole="header" style={styles.title}>
-        Feature Tracker
-      </Text>
-      <Text style={styles.subtitle}>Feature requests, on your phone.</Text>
-      {/* M2: can the phone reach the API? */}
-      <ApiStatus />
-      {/* M3: who's signed in, with Sign in / Sign out */}
-      <AuthStatus />
-    </View>
+    <FlatList
+      testID="board"
+      data={requests}
+      keyExtractor={(item) => String(item.id)}
+      renderItem={({ item }) => <RequestRow request={item} />}
+      // There's no header bar on this screen, so iOS insets the list below
+      // the status bar and the notch (as FormScreen does, M3).
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={styles.list}
+      // Infinite scroll: when the end is within half a screen, load the next page.
+      onEndReachedThreshold={0.5}
+      onEndReached={() => {
+        if (query.hasNextPage && !query.isFetchingNextPage) {
+          void query.fetchNextPage();
+        }
+      }}
+      // Pull to refresh: refetches the loaded pages.
+      refreshing={query.isRefetching && !query.isFetchingNextPage}
+      onRefresh={() => void query.refetch()}
+      ListHeaderComponent={
+        <View style={styles.header}>
+          <Text accessibilityRole="header" style={styles.title}>
+            Feature Tracker
+          </Text>
+          <Text style={styles.subtitle}>Feature requests, on your phone.</Text>
+          <ApiStatus />
+          <AuthStatus />
+          {state.status === "signedIn" ? (
+            <Pressable accessibilityRole="button" style={styles.newButton} onPress={() => router.push("/requests/new")}>
+              <Text style={styles.newButtonText}>New request</Text>
+            </Pressable>
+          ) : null}
+          <FilterChips value={filter} onChange={setFilter} />
+        </View>
+      }
+      ListEmptyComponent={<EmptyState query={query} />}
+      ListFooterComponent={query.isFetchingNextPage ? <ActivityIndicator style={styles.footer} /> : undefined}
+    />
   );
 }
 
-// Styles are JavaScript objects, not CSS. There's no cascade and no class
-// names: each component gets its style through the `style` prop.
-// StyleSheet.create checks the keys and gives you autocompletion.
-// Numbers are density-independent points, so there's no "px".
-// Layout is flexbox by default, but with flexDirection: "column", the
-// opposite of the web's default.
+function FilterChips({ value, onChange }: { value: StatusFilter; onChange: (filter: StatusFilter) => void }) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+      {filters.map((option) => {
+        const selected = option.value === value;
+        return (
+          <Pressable
+            key={option.value}
+            accessibilityRole="button"
+            accessibilityState={{ selected }} // VoiceOver says "selected"
+            style={[styles.chip, selected && styles.chipSelected]}
+            onPress={() => onChange(option.value)}
+          >
+            <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{option.label}</Text>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+function RequestRow({ request }: { request: RequestSummary }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      style={styles.row}
+      onPress={() => router.push({ pathname: "/requests/[id]", params: { id: request.id } })}
+    >
+      <Text style={styles.rowTitle}>{request.title}</Text>
+      <View style={styles.rowMeta}>
+        <StatusBadge status={request.status} />
+        <Text style={styles.metaText}>
+          {votes(request.voteCount)} · {request.authorName} · {timeAgo(request.createdAt)}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
+function EmptyState({ query }: { query: UseInfiniteQueryResult<unknown> }) {
+  if (query.isPending) {
+    return <ActivityIndicator style={styles.footer} />;
+  }
+  if (query.isError) {
+    return (
+      <View style={styles.empty}>
+        <Text style={styles.problem}>Couldn&apos;t load requests.</Text>
+        <Pressable accessibilityRole="button" onPress={() => void query.refetch()}>
+          <Text style={styles.link}>Retry</Text>
+        </Pressable>
+      </View>
+    );
+  }
+  return <Text style={[styles.empty, styles.metaText]}>No requests here yet.</Text>;
+}
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1, // fill the whole screen (like height: 100%)
-    alignItems: "center",
-    justifyContent: "center", // centered content stays clear of the notch
-    padding: 24,
-    gap: 8,
-  },
-  title: {
-    fontSize: 32,
-    fontWeight: "700",
-  },
-  subtitle: {
-    fontSize: 16,
-    color: "#666",
-  },
+  list: { paddingBottom: 32 },
+  header: { padding: 24, paddingBottom: 8, gap: 8, alignItems: "center" },
+  title: { fontSize: 32, fontWeight: "700" },
+  subtitle: { fontSize: 16, color: "#666" },
+  newButton: { backgroundColor: "#208AEF", borderRadius: 8, paddingVertical: 10, paddingHorizontal: 20, marginTop: 8 },
+  newButtonText: { color: "#fff", fontSize: 16, fontWeight: "600" },
+  chips: { gap: 8, paddingVertical: 12 },
+  chip: { borderWidth: 1, borderColor: "#ccc", borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6 },
+  chipSelected: { backgroundColor: "#208AEF", borderColor: "#208AEF" },
+  chipText: { fontSize: 14 },
+  chipTextSelected: { color: "#fff", fontWeight: "600" },
+  row: { paddingHorizontal: 24, paddingVertical: 14, gap: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: "#ddd" },
+  rowTitle: { fontSize: 17, fontWeight: "600" },
+  rowMeta: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
+  metaText: { fontSize: 13, color: "#666" },
+  empty: { alignItems: "center", padding: 24, gap: 8, textAlign: "center" },
+  problem: { color: "#b42318", fontSize: 15 },
+  link: { color: "#208AEF", fontSize: 15, fontWeight: "600" },
+  footer: { padding: 24 },
 });

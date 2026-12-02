@@ -1,0 +1,80 @@
+// A request's own page: route /requests/[id] (M5, S5).
+//
+// [id] in the file name is a dynamic segment, like app/requests/[id]/page.tsx
+// in Next.js: /requests/42 opens this screen with id "42".
+
+import { useQuery } from "@tanstack/react-query";
+import { useLocalSearchParams } from "expo-router";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+
+import { fetchRequest } from "@/api/requests";
+import { StatusBadge } from "@/components/StatusBadge";
+import { votes } from "@/format";
+
+export default function RequestScreen() {
+  // Route parameters always arrive as strings.
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const requestId = Number(id);
+  const validId = Number.isInteger(requestId) && requestId > 0;
+
+  const query = useQuery({
+    queryKey: ["request", requestId],
+    queryFn: () => fetchRequest(requestId),
+    enabled: validId, // "/requests/abc" never asks the API
+  });
+
+  if (!validId || query.data === null) {
+    return <Message text="This request doesn't exist." />;
+  }
+  if (query.isPending) {
+    return <ActivityIndicator style={styles.loading} />;
+  }
+  if (query.isError) {
+    return <Message text="Couldn't load this request." onRetry={() => void query.refetch()} />;
+  }
+
+  const request = query.data;
+  return (
+    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.container}>
+      <Text accessibilityRole="header" style={styles.title}>
+        {request.title}
+      </Text>
+      <View style={styles.meta}>
+        <StatusBadge status={request.status} />
+        <Text style={styles.metaText}>{votes(request.voteCount)}</Text>
+      </View>
+      <Text style={styles.metaText}>
+        by {request.authorName} · {new Date(request.createdAt).toLocaleDateString()}
+      </Text>
+      {/* Plain <Text>: what someone typed is always shown as text, never
+          interpreted (S6). Line breaks are kept as they were typed. */}
+      <Text selectable style={styles.description}>
+        {request.description}
+      </Text>
+    </ScrollView>
+  );
+}
+
+function Message({ text, onRetry }: { text: string; onRetry?: () => void }) {
+  return (
+    <View style={styles.message}>
+      <Text style={styles.metaText}>{text}</Text>
+      {onRetry ? (
+        <Pressable accessibilityRole="button" onPress={onRetry}>
+          <Text style={styles.link}>Retry</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { padding: 24, gap: 10 },
+  loading: { padding: 32 },
+  title: { fontSize: 24, fontWeight: "700" },
+  meta: { flexDirection: "row", alignItems: "center", gap: 8 },
+  metaText: { fontSize: 14, color: "#666" },
+  description: { fontSize: 16, lineHeight: 22, marginTop: 8 },
+  message: { padding: 32, alignItems: "center", gap: 8 },
+  link: { color: "#208AEF", fontSize: 15, fontWeight: "600" },
+});

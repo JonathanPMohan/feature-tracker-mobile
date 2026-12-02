@@ -8,7 +8,7 @@ type Props = TextInputProps & {
   error?: string;
 };
 
-export function FormField({ label, error, ...inputProps }: Props) {
+export function FormField({ label, error, style, ...inputProps }: Props) {
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
@@ -16,8 +16,12 @@ export function FormField({ label, error, ...inputProps }: Props) {
         // VoiceOver reads the label, and the error after it if there is one.
         accessibilityLabel={label}
         accessibilityHint={error}
-        style={[styles.input, error !== undefined && styles.inputError]}
         {...inputProps}
+        // A caller's `style` (M5: the description's height) is ADDED after
+        // ours, not swapped in for it: later entries in a style array win.
+        // Spreading inputProps after our own style would have replaced the
+        // border and padding entirely.
+        style={[styles.input, error !== undefined && styles.inputError, style]}
       />
       {error !== undefined && <Text style={styles.error}>{error}</Text>}
     </View>
