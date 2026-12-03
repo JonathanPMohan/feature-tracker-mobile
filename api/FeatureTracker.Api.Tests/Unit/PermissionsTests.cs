@@ -51,4 +51,49 @@ public class PermissionsTests
 
         Assert.True(Permissions.CanSubmitRequest(user));
     }
+
+    // CanVote (M6): visitor, user, admin, demo, against each status.
+
+    [Theory]
+    [InlineData(RequestStatus.Open)]
+    [InlineData(RequestStatus.Planned)]
+    [InlineData(RequestStatus.InProgress)]
+    [InlineData(RequestStatus.Shipped)]
+    public void A_visitor_cant_vote(RequestStatus status)
+    {
+        Assert.False(Permissions.CanVote(null, status));
+    }
+
+    [Theory]
+    [InlineData(UserRole.User, RequestStatus.Open, true)]
+    [InlineData(UserRole.User, RequestStatus.Planned, true)]
+    [InlineData(UserRole.User, RequestStatus.InProgress, true)]
+    [InlineData(UserRole.User, RequestStatus.Shipped, false)]   // decided: votes frozen (decision A)
+    [InlineData(UserRole.User, RequestStatus.Declined, false)]
+    [InlineData(UserRole.Admin, RequestStatus.Open, true)]      // admins vote like anyone
+    [InlineData(UserRole.Admin, RequestStatus.Shipped, false)]  // and are frozen like anyone
+    public void Users_and_admins_can_vote_only_on_active_requests(UserRole role, RequestStatus status, bool expected)
+    {
+        Assert.Equal(expected, Permissions.CanVote(new AppUser { Role = role }, status));
+    }
+
+    [Theory]
+    [InlineData(RequestStatus.Open)]
+    [InlineData(RequestStatus.InProgress)]
+    [InlineData(RequestStatus.Shipped)]
+    public void The_demo_account_can_never_vote(RequestStatus status) // decision B
+    {
+        Assert.False(Permissions.CanVote(new AppUser { IsDemo = true }, status));
+    }
+
+    [Fact]
+    public void A_status_added_later_is_closed_until_someone_decides() // decision A: an allow-list
+    {
+        // A value the enum doesn't name yet stands in for "a status added in
+        // M8 or later". An allow-list says no; a block-list ("not shipped or
+        // declined") would have said yes.
+        var futureStatus = (RequestStatus)99;
+
+        Assert.False(Permissions.CanVote(new AppUser(), futureStatus));
+    }
 }

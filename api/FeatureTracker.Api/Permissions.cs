@@ -40,4 +40,32 @@ public static class Permissions
     {
         return user is not null;
     }
+
+    /// <summary>
+    /// May this user vote (or take back a vote) on a request with this
+    /// status? Asked by PUT and DELETE /requests/{id}/vote (M6).
+    /// </summary>
+    /// <remarks>
+    /// A plain bool, not [NotNullWhen(true)]: it refuses signed-in users too
+    /// (the demo, decided requests). Expected results
+    /// (docs/specs/m6-voting.md): visitor false; user or admin true for
+    /// open, planned and in progress (an allow-list, decision A), false for
+    /// shipped and declined; the demo account false for any status
+    /// (decision B).
+    /// </remarks>
+    public static bool CanVote(AppUser? user, RequestStatus status)
+    {
+        if (user is null)
+        {
+            return false; // visitors must sign in
+        }
+
+        if (user.IsDemo)
+        {
+            return false; // the shared demo account can't vote (decision B)
+        }
+
+        // Only active requests take votes: an allow-list, so a new status stays closed until decided (decision A).
+        return status is RequestStatus.Open or RequestStatus.Planned or RequestStatus.InProgress;
+    }
 }

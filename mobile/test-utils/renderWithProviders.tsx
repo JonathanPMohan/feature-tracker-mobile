@@ -14,6 +14,10 @@ export async function renderWithProviders(ui: ReactElement) {
         retry: false, // a failed request fails at once, instead of retrying 3 times with delays
         gcTime: Infinity, // no cleanup timers left running after a test ends
       },
+      // Mutations (M6's vote button) have their own cleanup timer: 5 minutes
+      // after each one finishes. Left on, it kept Jest running long after the
+      // last test. Infinity means no timer at all.
+      mutations: { gcTime: Infinity },
     },
   });
 
