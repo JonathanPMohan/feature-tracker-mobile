@@ -128,5 +128,10 @@ jobs:
         run: npm run lint
 
       # --ci: fail instead of writing a new snapshot.
+      # --testTimeout=20000: the first test in each screen's file loads React
+      # Native cold, and a runner has no Jest cache: on main after PR #8,
+      # three of them passed Jest's 5 s limit (on a Mac, no test takes even
+      # 0.1 s). Local runs and the pre-commit hook keep the 5 s limit, which
+      # still catches a test that hangs.
       - name: Test
-        run: npm test -- --ci
+        run: npm test -- --ci --testTimeout=20000
