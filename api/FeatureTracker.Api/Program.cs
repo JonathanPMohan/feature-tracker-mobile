@@ -22,6 +22,7 @@ using FeatureTracker.Api.Commands;
 using FeatureTracker.Api.Data;
 using FeatureTracker.Api.RateLimiting;
 using FeatureTracker.Api.Requests;
+using FeatureTracker.Api.Votes;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -154,6 +155,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<RateLimiter>();
 builder.Services.AddScoped<RequestQueries>();
+builder.Services.AddScoped<VoteStore>(); // M6
 
 // OpenAPI: the API describes its own endpoints and types (served at
 // /openapi/v1.json, and written to api/openapi/ on every build). The app's
@@ -202,6 +204,9 @@ app.MapMeEndpoint();
 // M5: the board, a request's page, and submitting.
 app.MapBrowseEndpoints();
 app.MapSubmitRequestEndpoint();
+
+// M6: PUT and DELETE /requests/{id}/vote.
+app.MapVoteEndpoints();
 
 // GET /openapi/v1.json: the API's description, as JSON.
 app.MapOpenApi();

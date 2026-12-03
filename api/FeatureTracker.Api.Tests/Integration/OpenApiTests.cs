@@ -1,5 +1,9 @@
+using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using FeatureTracker.Api.Commands;
+using static FeatureTracker.Api.Tests.Integration.AuthHelpers;
 
 namespace FeatureTracker.Api.Tests.Integration;
 
@@ -20,6 +24,87 @@ public sealed class OpenApiTests(PostgresFixture fixture)
         var document = await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
         return document.GetProperty("paths").GetProperty(path).GetProperty(method)
             .GetProperty("responses").EnumerateObject().Select(r => r.Name).Order().ToArray();
+    }
+
+    // The document says whether each response has a body: "content" means a
+    // Problem JSON the app may read; no "content" means just a status. The M6
+    // walkthrough found these disagreeing: a visitor's 401 was declared a
+    // Problem JSON, but the server sent an empty body. These send each refusal
+    // for real and check the document tells the truth about its body, both
+    // ways: the demo's 403 does have one (its message is the point, V10).
+    public static TheoryData<string, string, string, HttpStatusCode> Refusals => new()
+    {
+        // what to send,                          document path,         method,   expected status
+        { "visitor PUT /requests/1/vote",        "/requests/{id}/vote", "put",    HttpStatusCode.Unauthorized },
+        { "visitor DELETE /requests/1/vote",     "/requests/{id}/vote", "delete", HttpStatusCode.Unauthorized },
+        { "visitor POST /requests",              "/requests",           "post",   HttpStatusCode.Unauthorized },
+        { "user PUT /requests/2147483000/vote",  "/requests/{id}/vote", "put",    HttpStatusCode.NotFound },
+        { "demo PUT /requests/{open}/vote",      "/requests/{id}/vote", "put",    HttpStatusCode.Forbidden },
+    };
+
+    [Theory]
+    [MemberData(nameof(Refusals))]
+    public async Task A_refusal_has_a_body_exactly_when_the_document_says_so(
+        string send, string path, string method, HttpStatusCode expected)
+    {
+        using var client = fixture.Factory.CreateClient();
+        using var response = await client.SendAsync(await BuildAsync(client, send));
+        Assert.Equal(expected, response.StatusCode);
+
+        var document = await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
+        var declared = document.GetProperty("paths").GetProperty(path).GetProperty(method)
+            .GetProperty("responses").GetProperty(((int)expected).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var declaresBody = declared.TryGetProperty("content", out _);
+        var hasBody = (await response.Content.ReadAsByteArrayAsync()).Length > 0;
+
+        Assert.True(declaresBody == hasBody,
+            $"{send}: the document says {(declaresBody ? "a body" : "no body")}, the server sent {(hasBody ? "one" : "none")}.");
+    }
+
+    // Turns a row's "who, method, path" into the request, signing in as needed.
+    private async Task<HttpRequestMessage> BuildAsync(HttpClient client, string send)
+    {
+        var parts = send.Split(' ');
+        var (who, method, url) = (parts[0], new HttpMethod(parts[1]), parts[2]);
+        var request = new HttpRequestMessage(method, url);
+
+        if (method == HttpMethod.Post)
+        {
+            request.Content = JsonContent.Create(new { title = "A valid title", description = "A valid description." });
+        }
+
+        if (who == "user")
+        {
+            var tokens = await RegisterAsync(client);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
+        }
+        else if (who == "demo")
+        {
+            await CommandLine.SeedDemoAsync(fixture.Factory.Services, TextWriter.Null);
+            using var demo = await client.PostAsync("/auth/demo", null);
+            var token = (await demo.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("accessToken").GetString();
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+            // Any open request will do: the demo is refused before the vote.
+            var author = await RegisterAsync(client);
+            using var me = await GetMeAsync(client, author.AccessToken);
+            var authorId = (await me.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+            var id = await Sql.ScalarAsync<int>(fixture.ConnectionString, $"""
+                INSERT INTO feature_requests (title, description, status, author_id)
+                VALUES ('Body check', 'd', 'open', '{authorId}') RETURNING id
+                """);
+            request.RequestUri = new Uri(url.Replace("{open}", id.ToString(System.Globalization.CultureInfo.InvariantCulture)), UriKind.Relative);
+        }
+
+        return request;
+    }
+
+    [Theory]
+    [InlineData("/requests/{id}/vote", new[] { "200", "401", "403", "404", "429" }, "put")]    // M6
+    [InlineData("/requests/{id}/vote", new[] { "200", "401", "403", "404", "429" }, "delete")]
+    public async Task The_vote_endpoints_describe_every_response(string path, string[] expected, string method)
+    {
+        Assert.Equal(expected, await ResponsesAsync(path, method));
     }
 
     [Theory]

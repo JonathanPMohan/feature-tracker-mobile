@@ -34,6 +34,7 @@ describe("a request's page", () => {
           voteCount: 1,
           authorName: "Ann",
           createdAt: "2026-11-30T10:00:00Z",
+          hasVoted: false,
         }),
     });
 

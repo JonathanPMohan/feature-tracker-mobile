@@ -128,4 +128,22 @@ Admin status changes, and so the vote-versus-status-change race (your old issue 
 
 ## Walkthrough: what I saw
 
-_(yours, after the walkthrough)_
+**Four requests to PUT /requests/52/vote with curl, bypassing the app:**
+
+| Who                  | Server                      | Result                            | Database                  |
+| -------------------- | --------------------------- | --------------------------------- | ------------------------- |
+| No token (a visitor) | Normal                      | 401, empty body                   | Unchanged                 |
+| The demo account     | Normal                      | 403, with my "can't vote" message | Unchanged                 |
+| The demo account     | CanVote check commented out | 200, voteCount 2                  | The demo's vote was saved |
+| The demo account     | Check restored              | 403                               | Unchanged                 |
+
+**401 vs 403.** 401 means "I don't know who you are"; 403 means "I know who you are, and the answer is no." The visitor check runs before the request lookup, so a visitor gets 401 even for an id that doesn't exist. They can't use 404s to find out which requests exist.
+
+**The disabled button stopped nothing.** In the app, the demo's vote button is disabled. But one curl command skipped the app, and with my CanVote check commented out, the demo's vote was saved. The only real protection is the check on the server.
+
+**Compared with my Next.js tracker.** The old app returned 200 OK with {"ok": false}, so to the network a refusal looked like a success, and you had to read the body to know. Here a refusal is a 4xx status, so curl, proxies, logs, and TanStack Query's onError all see it as a failure without reading the body.
+
+**Two surprises.**
+
+- The demo token expired after an hour. The app refreshes tokens automatically, but with curl, I had to get a new one.
+- An old dotnet watch process kept answering on port 5080 after I "restarted" the API, so my changes seemed to do nothing. When a change has no effect, check for an unsaved file or an old process first.

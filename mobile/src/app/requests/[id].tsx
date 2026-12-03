@@ -8,7 +8,9 @@ import { useLocalSearchParams } from "expo-router";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { fetchRequest } from "@/api/requests";
+import { useViewerKey } from "@/auth/useViewerKey";
 import { StatusBadge } from "@/components/StatusBadge";
+import { VoteButton } from "@/components/VoteButton";
 import { votes } from "@/format";
 
 export default function RequestScreen() {
@@ -17,10 +19,13 @@ export default function RequestScreen() {
   const requestId = Number(id);
   const validId = Number.isInteger(requestId) && requestId > 0;
 
+  const viewer = useViewerKey();
+
   const query = useQuery({
-    queryKey: ["request", requestId],
+    // M6: per viewer (V2a), since it says whether YOU voted.
+    queryKey: ["request", requestId, viewer],
     queryFn: () => fetchRequest(requestId),
-    enabled: validId, // "/requests/abc" never asks the API
+    enabled: validId && viewer !== null, // "/requests/abc" never asks the API
   });
 
   if (!validId || query.data === null) {
@@ -42,6 +47,14 @@ export default function RequestScreen() {
       <View style={styles.meta}>
         <StatusBadge status={request.status} />
         <Text style={styles.metaText}>{votes(request.voteCount)}</Text>
+      </View>
+      <View style={styles.vote}>
+        <VoteButton
+          requestId={request.id}
+          voteCount={request.voteCount}
+          hasVoted={request.hasVoted}
+          status={request.status}
+        />
       </View>
       <Text style={styles.metaText}>
         by {request.authorName} · {new Date(request.createdAt).toLocaleDateString()}
@@ -74,6 +87,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 24, fontWeight: "700" },
   meta: { flexDirection: "row", alignItems: "center", gap: 8 },
   metaText: { fontSize: 14, color: "#666" },
+  vote: { alignItems: "flex-start" },
   description: { fontSize: 16, lineHeight: 22, marginTop: 8 },
   message: { padding: 32, alignItems: "center", gap: 8 },
   link: { color: "#208AEF", fontSize: 15, fontWeight: "600" },

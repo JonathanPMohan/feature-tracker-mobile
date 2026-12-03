@@ -75,12 +75,36 @@ public sealed class BrowseTests(PostgresFixture fixture)
         var row = page.GetProperty("items")[0];
 
         // An exact list of fields: adding "authorEmail" by accident fails this.
-        Assert.Equal(["authorName", "createdAt", "id", "status", "title", "voteCount"],
+        Assert.Equal(["authorName", "createdAt", "hasVoted", "id", "status", "title", "voteCount"],
             row.EnumerateObject().Select(p => p.Name).Order().ToArray());
         Assert.Equal("Ann", row.GetProperty("authorName").GetString());
         Assert.Equal(2, row.GetProperty("voteCount").GetInt32());
         Assert.Equal("open", row.GetProperty("status").GetString());
         Assert.DoesNotContain("@", page.GetRawText()); // no email anywhere in the response
+    }
+
+    [Fact]
+    public async Task The_board_says_whether_you_voted() // M6, V2
+    {
+        await ClearBoardAsync();
+        var voter = await AuthHelpers.RegisterAsync(_client);
+        using var me = await AuthHelpers.GetMeAsync(_client, voter.AccessToken);
+        var voterId = (await me.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        var voted = await CreateRequestAsync("voted for");
+        await CreateRequestAsync("not voted for");
+        await Sql.ExecuteAsync(Db, $"INSERT INTO votes (request_id, user_id) VALUES ({voted}, '{voterId}')");
+
+        var request = new HttpRequestMessage(HttpMethod.Get, "/requests");
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", voter.AccessToken);
+        using var response = await _client.SendAsync(request);
+        var rows = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items").EnumerateArray()
+            .ToDictionary(r => r.GetProperty("title").GetString()!, r => r.GetProperty("hasVoted").GetBoolean());
+
+        Assert.True(rows["voted for"]);
+        Assert.False(rows["not voted for"]);
+        // And a visitor (no token) sees false everywhere.
+        Assert.All((await GetBoardAsync()).GetProperty("items").EnumerateArray(),
+            r => Assert.False(r.GetProperty("hasVoted").GetBoolean()));
     }
 
     // ---------- S2: the order ----------

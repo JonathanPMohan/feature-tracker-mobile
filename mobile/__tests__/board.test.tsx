@@ -2,7 +2,10 @@
 
 import { fireEvent, screen, waitFor } from "@testing-library/react-native";
 
+import { Pressable, Text } from "react-native";
+
 import BoardScreen from "@/app/index";
+import { useAuth } from "@/auth/AuthContext";
 import { saveTokens } from "@/auth/tokenStore";
 
 import { fakeApi, respond, tokens } from "../test-utils/fakeApi";
@@ -26,6 +29,7 @@ const row = (id: number, title: string, overrides: object = {}) => ({
   voteCount: 2,
   authorName: "Ann",
   createdAt: new Date().toISOString(),
+  hasVoted: false,
   ...overrides,
 });
 const page = (pageNumber: number, items: object[], hasMore = false) => ({ items, page: pageNumber, hasMore });
@@ -42,7 +46,8 @@ test("shows each request's title, status, votes and author", async () => {
   // The status's label, not "planned". It appears twice: the row's badge,
   // and the filter chip with the same name.
   expect(screen.getAllByText("Planned")).toHaveLength(2);
-  expect(screen.getByText(/2 votes · Ann/)).toBeTruthy();
+  expect(screen.getByText("▲ 2")).toBeTruthy(); // the count, on the vote button (M6)
+  expect(screen.getByText(/^Ann · /)).toBeTruthy();
 });
 
 test("asks for active requests by default, and for one status when a filter is tapped", async () => {
@@ -191,4 +196,47 @@ test("tapping a request opens its page", async () => {
   await waitFor(() =>
     expect(router.push).toHaveBeenCalledWith({ pathname: "/requests/[id]", params: { id: 7 } }),
   );
+});
+
+test("the board is cached per user: the next person never sees the last one's votes", async () => {
+  // M6, V2a. Ann voted; Bob didn't. Ann signs out and Bob signs in on the
+  // same phone: Bob's board must be Bob's.
+  //
+  // It has to be another USER: a visitor's button says "Sign in to vote"
+  // whatever the cache holds, so a user-then-visitor test passes even when
+  // the cache is shared. (This test's first version did exactly that.)
+  await saveTokens(tokens("access-ann"));
+  const users: Record<string, object> = {
+    "access-ann": { id: "ann", email: "ann@example.com", displayName: "Ann", role: "user", isDemo: false },
+    "access-bob": { id: "bob", email: "bob@example.com", displayName: "Bob", role: "user", isDemo: false },
+  };
+  fakeApi({
+    ...health,
+    "GET /requests?page=1": (request) =>
+      respond(200, page(1, [row(1, "Dark mode", { hasVoted: request.token === "access-ann" })])),
+    "GET /me": (request) => respond(200, users[request.token ?? ""]),
+    "POST /auth/login": () => respond(200, tokens("access-bob")),
+  });
+
+  // The board, plus a button standing in for the sign-in screen.
+  function BoardThenBob() {
+    const { signIn } = useAuth();
+    return (
+      <>
+        <BoardScreen />
+        <Pressable onPress={() => void signIn("bob@example.com", "correct horse")}>
+          <Text>Sign in as Bob</Text>
+        </Pressable>
+      </>
+    );
+  }
+  await renderWithProviders(<BoardThenBob />);
+  expect(await screen.findByLabelText("Remove your vote")).toBeTruthy(); // Ann's vote
+
+  await fireEvent.press(screen.getByText("Sign out"));
+  await fireEvent.press(screen.getByText("Sign in as Bob"));
+
+  expect(await screen.findByText(/Signed in as Bob/)).toBeTruthy();
+  expect(await screen.findByLabelText("Vote")).toBeTruthy(); // Bob's own: not voted
+  expect(screen.queryByLabelText("Remove your vote")).toBeNull();
 });

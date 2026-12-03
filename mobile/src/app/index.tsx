@@ -12,10 +12,12 @@ import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, V
 
 import { fetchRequestPage, statusLabels, type RequestSummary, type StatusFilter } from "@/api/requests";
 import { useAuth } from "@/auth/AuthContext";
+import { useViewerKey } from "@/auth/useViewerKey";
 import { ApiStatus } from "@/components/ApiStatus";
 import { AuthStatus } from "@/components/AuthStatus";
 import { StatusBadge } from "@/components/StatusBadge";
-import { timeAgo, votes } from "@/format";
+import { VoteButton } from "@/components/VoteButton";
+import { timeAgo } from "@/format";
 
 // The filter chips, in order. "Active" is the API's default (old decision A).
 const filters: { value: StatusFilter; label: string }[] = [
@@ -34,12 +36,15 @@ export default function BoardScreen() {
   // submit, say), which showed the spinner unasked (/code-review on PR #7).
   const [pulling, setPulling] = useState(false);
   const { state } = useAuth();
+  const viewer = useViewerKey();
 
   // useInfiniteQuery: TanStack Query's tool for "load page 1, then 2, …".
   // The queryKey identifies this list in the cache: each filter is its own
   // list, and invalidating ["requests"] (after a submit) refreshes them all.
+  // M6: each viewer too (V2a), since the rows say whether YOU voted.
   const query = useInfiniteQuery({
-    queryKey: ["requests", filter],
+    queryKey: ["requests", filter, viewer],
+    enabled: viewer !== null, // wait for auth at startup: one fetch, as the right person
     queryFn: ({ pageParam }) => fetchRequestPage(filter, pageParam),
     initialPageParam: 1,
     // undefined means "no more pages": the list stops asking.
@@ -132,19 +137,29 @@ function FilterChips({ value, onChange }: { value: StatusFilter; onChange: (filt
 
 function RequestRow({ request }: { request: RequestSummary }) {
   return (
-    <Pressable
-      accessibilityRole="button"
-      style={styles.row}
-      onPress={() => router.push({ pathname: "/requests/[id]", params: { id: request.id } })}
-    >
-      <Text style={styles.rowTitle}>{request.title}</Text>
-      <View style={styles.rowMeta}>
-        <StatusBadge status={request.status} />
-        <Text style={styles.metaText}>
-          {votes(request.voteCount)} · {request.authorName} · {timeAgo(request.createdAt)}
-        </Text>
-      </View>
-    </Pressable>
+    <View style={styles.row}>
+      <Pressable
+        accessibilityRole="button"
+        style={styles.rowMain}
+        onPress={() => router.push({ pathname: "/requests/[id]", params: { id: request.id } })}
+      >
+        <Text style={styles.rowTitle}>{request.title}</Text>
+        <View style={styles.rowMeta}>
+          <StatusBadge status={request.status} />
+          <Text style={styles.metaText}>
+            {request.authorName} · {timeAgo(request.createdAt)}
+          </Text>
+        </View>
+      </Pressable>
+      {/* Beside the row, not inside its Pressable: tapping the vote button
+          votes, and doesn't also open the request. */}
+      <VoteButton
+        requestId={request.id}
+        voteCount={request.voteCount}
+        hasVoted={request.hasVoted}
+        status={request.status}
+      />
+    </View>
   );
 }
 
@@ -197,7 +212,16 @@ const styles = StyleSheet.create({
   chipSelected: { backgroundColor: "#208AEF", borderColor: "#208AEF" },
   chipText: { fontSize: 14 },
   chipTextSelected: { color: "#fff", fontWeight: "600" },
-  row: { paddingHorizontal: 24, paddingVertical: 14, gap: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: "#ddd" },
+  row: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+    paddingHorizontal: 24,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: "#ddd",
+  },
+  rowMain: { flex: 1, gap: 6 },
   rowTitle: { fontSize: 17, fontWeight: "600" },
   rowMeta: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
   metaText: { fontSize: 13, color: "#666" },

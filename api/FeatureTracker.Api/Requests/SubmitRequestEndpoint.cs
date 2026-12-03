@@ -23,8 +23,8 @@ public static class SubmitRequestEndpoint
         app.MapPost("/requests", SubmitAsync)
             .Produces<CreatedRequest>(StatusCodes.Status201Created)
             .ProducesValidationProblem()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .Produces(StatusCodes.Status401Unauthorized) // a visitor: no body, just the status
+            .Produces(StatusCodes.Status403Forbidden) // TypedResults.Forbid(): no body
             .ProducesProblem(StatusCodes.Status429TooManyRequests);
         return app;
     }
