@@ -102,6 +102,13 @@ export interface paths {
                         "application/json": components["schemas"]["RequestPage"];
                     };
                 };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         put?: never;
@@ -193,6 +200,13 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["RequestDetail"];
                     };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
                 /** @description Not Found */
                 404: {

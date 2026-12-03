@@ -11,8 +11,9 @@ import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import type { RequestStatus } from "@/api/requests";
-import { setVote, updateVoteInCaches, VoteError } from "@/api/votes";
+import { entriesByHash, setVote, updateVoteInCaches, viewerEntries, VoteError, withVote } from "@/api/votes";
 import { useAuth } from "@/auth/AuthContext";
+import { useViewerKey } from "@/auth/useViewerKey";
 
 type Props = {
   requestId: number;
@@ -26,7 +27,8 @@ type Props = {
 const activeStatuses: RequestStatus[] = ["open", "planned", "in_progress"];
 
 export function VoteButton({ requestId, voteCount, hasVoted, status }: Props) {
-  const { state } = useAuth();
+  const { state, signOut } = useAuth();
+  const viewer = useViewerKey();
   const queryClient = useQueryClient();
   const [message, setMessage] = useState<string | undefined>();
 
@@ -35,41 +37,59 @@ export function VoteButton({ requestId, voteCount, hasVoted, status }: Props) {
     // shows, so a repeat says the same thing again.
     mutationFn: (voted: boolean) => setVote(requestId, voted),
 
-    // Before the request is sent: change every cached copy now (V5), and
-    // remember them all, to put back if the server refuses.
+    // Before the request is sent: change YOUR cached copies now (V5), and
+    // remember which ones changed, to undo exactly those if it fails.
     onMutate: async (voted) => {
       setMessage(undefined);
-      // A board fetch landing mid-vote would overwrite the optimistic count.
-      await queryClient.cancelQueries({ queryKey: ["requests"] });
-      await queryClient.cancelQueries({ queryKey: ["request", requestId] });
-      const saved = [
-        ...queryClient.getQueriesData({ queryKey: ["requests"] }),
-        ...queryClient.getQueriesData({ queryKey: ["request", requestId] }),
-      ];
-      updateVoteInCaches(queryClient, requestId, (current) => ({
-        voteCount: current.voteCount + (voted ? 1 : -1),
-        hasVoted: voted,
-      }));
-      return { saved };
+      const mine = viewerEntries(requestId, viewer ?? "");
+
+      // A fetch of your board landing mid-vote would overwrite the new
+      // count, so it's cancelled. But it was going to happen anyway (a pull
+      // to refresh, say), so note it, to run again once the vote settles
+      // (/code-review on PR #8, finding 7).
+      const interrupted = mine
+        .flatMap((filter) => queryClient.getQueryCache().findAll(filter))
+        .filter((query) => query.state.fetchStatus === "fetching")
+        .map((query) => query.queryKey);
+      await Promise.all(mine.map((filter) => queryClient.cancelQueries(filter)));
+
+      const changed = updateVoteInCaches(queryClient, requestId, mine, (current) => withVote(current, voted));
+      return { changed, interrupted };
     },
 
-    // Refused or failed: put every copy back, and say why.
-    onError: (error, _voted, context) => {
-      for (const [key, data] of context?.saved ?? []) {
-        queryClient.setQueryData(key, data);
-      }
+    // Refused or failed: undo THIS vote, in the copies it changed, and say
+    // why. Not "restore a saved copy of every list": that would also wipe
+    // out a vote on another row that succeeded meanwhile (/code-review on
+    // PR #8, finding 2).
+    onError: (error, voted, context) => {
+      updateVoteInCaches(queryClient, requestId, entriesByHash(context?.changed ?? []), (current) =>
+        withVote(current, !voted),
+      );
       setMessage(error instanceof VoteError ? error.message : "Couldn't save your vote. Try again.");
+      // The session has ended (apiFetch already deleted the tokens): show
+      // the app signed out, so this button becomes "Sign in to vote"
+      // instead of failing on every tap (finding 5).
+      if (error instanceof VoteError && error.signInNeeded) {
+        void signOut();
+      }
     },
 
     // Settle on the server's answer: other people may have voted meanwhile.
     onSuccess: (answer) => {
-      updateVoteInCaches(queryClient, requestId, () => answer);
+      updateVoteInCaches(queryClient, requestId, viewerEntries(requestId, viewer ?? ""), () => answer);
     },
 
-    // V6: mark the board lists stale (the order may have changed), but don't
-    // refetch them now: the rows would re-sort under your finger. The new
-    // order shows on the next visit or pull to refresh.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["requests"], refetchType: "none" }),
+    // V6: mark every copy of the count stale (other accounts' too: their
+    // counts are out of date now), but don't refetch them: the rows would
+    // re-sort under your finger. The new order shows on the next visit or
+    // pull to refresh. A fetch this vote interrupted runs again now.
+    onSettled: async (_answer, _error, _voted, context) => {
+      await queryClient.invalidateQueries({ queryKey: ["requests"], refetchType: "none" });
+      await queryClient.invalidateQueries({ queryKey: ["request", requestId], refetchType: "none" });
+      await Promise.all(
+        (context?.interrupted ?? []).map((queryKey) => queryClient.refetchQueries({ queryKey, exact: true })),
+      );
+    },
   });
 
   const isDemo = state.status === "signedIn" && state.user.isDemo;

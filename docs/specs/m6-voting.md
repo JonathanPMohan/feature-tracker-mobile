@@ -15,6 +15,7 @@ The rules are your old M6's V1–V10. **Your old decisions carry over unchanged:
 | V1  | A signed-in user can vote for a request from the board and from its page, and take the vote back the same way. Authors can take back their own first vote too, so a request can reach 0.                                                                                                                                                                                |
 | V2  | **Server:** `GET /requests` and `GET /requests/{id}` say whether _you_ have voted (`hasVoted`). For a visitor it's always `false`.                                                                                                                                                                                                                                      |
 | V2a | The app caches the board **per signed-in user**: after signing out or switching accounts, no button shows someone else's vote.                                                                                                                                                                                                                                          |
+| V2b | **Server** (added after /code-review on PR #8): browsing needs no token, but a token that is **sent and refused** (expired after its hour, tampered) gets **401** on `GET /requests` and `GET /requests/{id}`, never a visitor's answer. The app then refreshes and asks again, instead of caching "you voted for nothing" under your name. A valid token for a deleted account is still a visitor (M3). Also: a vote changes only **your** cached copies (V2a). |
 | V3  | **Server:** a visitor's vote is refused with **401**, even sent directly. Nothing changes and no quota is used.                                                                                                                                                                                                                                                         |
 | V4  | **Server, safe against double-taps:** the request says "set my vote to yes" (`PUT /requests/{id}/vote`) or "to no" (`DELETE /requests/{id}/vote`), never "flip it". Two identical taps leave one vote, never zero and never an error. Twenty `PUT`s at the same moment: still one vote. A mix of `PUT`s and `DELETE`s at the same moment: 0 or 1 votes, never an error. |
 | V5  | The count and the button change the moment you tap (an optimistic update), then settle on the server's answer. If the server refuses, both go back, and the reason shows.                                                                                                                                                                                               |
@@ -79,6 +80,8 @@ It takes the status, not the whole request, because that's all decision A needs,
 
 **3. Step 4** (`CheckRateLimitAsync`): the same shape as M5's, with `RateLimitAction.Vote`.
 
+**4. Step 1 for browsing** (`IdentifyViewerAsync` in `BrowseEndpoints.cs`, added after /code-review on PR #8, finding 3): who is looking, and was a token sent that the server refused? Return `(viewer, tokenRefused)`; the endpoints turn `tokenRefused` into 401 (V2b). The method's comment lists the four cases and a hint.
+
 **A wrinkle, as in your old M6:** "are they allowed" needs the request, so step 2 reads the database before step 3 validates the input. That's fine. The five-step order is about one thing: nothing that can still refuse may run after the rate limit, because only the rate limit uses up quota. Reads before it are free.
 
 ## Tests (Claude)
@@ -91,6 +94,8 @@ It takes the status, not the whole request, because that's all decision A needs,
 | `Integration/BrowseTests.cs`            | integration | V2: `hasVoted` true for the voter, false for others and for a visitor                                                                                                                                                          |
 | `mobile/__tests__/vote-button.test.tsx` | unit        | V5, V6: the optimistic count, `PUT` when not voted and `DELETE` when voted, going back with the message on a refusal, disabled while sending, the board not refetched after a vote                                             |
 | `mobile/__tests__/board.test.tsx`       | unit        | V2a: the board's cache is per user                                                                                                                                                                                             |
+| `Integration/BrowseTokenTests.cs`       | integration | V2b on both browse endpoints: no token → visitor; a garbage token → 401; an expired token → 401, then a refreshed one sees your vote; a deleted account's token → visitor |
+| `mobile/__tests__/vote-button.test.tsx` | unit        | /code-review on PR #8: a vote changes only your copies; a failed vote doesn't undo another row's; a copy already showing your vote isn't counted twice; an ended session signs you out; an interrupted refresh runs again |
 
 ## The walkthrough: votes from the command line (M6's skill)
 

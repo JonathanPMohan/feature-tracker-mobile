@@ -40,6 +40,9 @@ public sealed class OpenApiTests(PostgresFixture fixture)
         { "visitor POST /requests",              "/requests",           "post",   HttpStatusCode.Unauthorized },
         { "user PUT /requests/2147483000/vote",  "/requests/{id}/vote", "put",    HttpStatusCode.NotFound },
         { "demo PUT /requests/{open}/vote",      "/requests/{id}/vote", "put",    HttpStatusCode.Forbidden },
+        { "badtoken GET /requests",              "/requests",           "get",    HttpStatusCode.Unauthorized }, // V2b
+        { "badtoken GET /requests/1",            "/requests/{id}",      "get",    HttpStatusCode.Unauthorized },
+        { "visitor GET /requests/2147483000",    "/requests/{id}",      "get",    HttpStatusCode.NotFound },
     };
 
     [Theory]
@@ -73,7 +76,11 @@ public sealed class OpenApiTests(PostgresFixture fixture)
             request.Content = JsonContent.Create(new { title = "A valid title", description = "A valid description." });
         }
 
-        if (who == "user")
+        if (who == "badtoken") // sent, but not one the server issued (V2b)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "not-a-real-token");
+        }
+        else if (who == "user")
         {
             var tokens = await RegisterAsync(client);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
@@ -105,6 +112,14 @@ public sealed class OpenApiTests(PostgresFixture fixture)
     public async Task The_vote_endpoints_describe_every_response(string path, string[] expected, string method)
     {
         Assert.Equal(expected, await ResponsesAsync(path, method));
+    }
+
+    [Theory]
+    [InlineData("/requests", new[] { "200", "401" })]               // V2b: a token sent but refused
+    [InlineData("/requests/{id}", new[] { "200", "401", "404" })]
+    public async Task The_browse_endpoints_describe_every_response(string path, string[] expected)
+    {
+        Assert.Equal(expected, await ResponsesAsync(path, "get"));
     }
 
     [Theory]

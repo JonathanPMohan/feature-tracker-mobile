@@ -38,18 +38,22 @@ const me = (overrides: object = {}) => ({
   ...overrides,
 });
 
-// The board, signed in, with one row, and any extra routes (the vote).
-async function boardWith(routes: Parameters<typeof fakeApi>[0], options: { row?: object; me?: object } = {}) {
+// The board, signed in as Ann (u1), with one row (or `rows`), and any extra
+// routes (the vote). Returns the fake API, plus the query cache to inspect.
+async function boardWith(
+  routes: Parameters<typeof fakeApi>[0],
+  options: { row?: object; rows?: object[]; me?: object } = {},
+) {
   await saveTokens(tokens("access-1"));
   const api = fakeApi({
     "GET /health": () => respond(200),
     "GET /me": () => respond(200, me(options.me)),
-    "GET /requests?page=1": () => respond(200, { items: [row(options.row)], page: 1, hasMore: false }),
+    "GET /requests?page=1": () => respond(200, { items: options.rows ?? [row(options.row)], page: 1, hasMore: false }),
     ...routes,
   });
-  await renderWithProviders(<BoardScreen />);
+  const { queryClient } = await renderWithProviders(<BoardScreen />);
   await screen.findByText("Dark mode");
-  return api;
+  return Object.assign(api, { queryClient });
 }
 
 // A response the test releases when it chooses: "the server is still thinking".
@@ -165,4 +169,117 @@ test("a visitor's button leads to sign in", async () => {
   await fireEvent.press(await screen.findByLabelText("Sign in to vote"));
 
   expect(router.push).toHaveBeenCalledWith("/sign-in");
+});
+
+// ---------- /code-review on PR #8 ----------
+// Each of these failed before its fix.
+
+test("a vote changes only your copies, never another account's or the visitor's", async () => {
+  // Finding 1, V2a: hasVoted is about the viewer. Ann (u1) votes; the board
+  // cached for the visitor and Bob's (u2) copy of the request's page must
+  // stay exactly as they were. Before the fix, both said Ann's vote was theirs.
+  const { queryClient } = await boardWith({
+    "PUT /requests/7/vote": () => respond(200, { voteCount: 3, hasVoted: true }),
+  });
+  const visitorsBoard = { pages: [{ items: [row()], page: 1, hasMore: false }], pageParams: [1] };
+  const bobsPage = { ...row(), description: "d" };
+  queryClient.setQueryData(["requests", "active", "visitor"], visitorsBoard);
+  queryClient.setQueryData(["request", 7, "u2"], bobsPage);
+
+  await fireEvent.press(screen.getByLabelText("Vote"));
+  await screen.findByLabelText("Remove your vote");
+
+  // toBe: the very same objects, untouched.
+  expect(queryClient.getQueryData(["requests", "active", "visitor"])).toBe(visitorsBoard);
+  expect(queryClient.getQueryData(["request", 7, "u2"])).toBe(bobsPage);
+});
+
+test("a failed vote doesn't undo a vote on another row that succeeded", async () => {
+  // Finding 2: vote on Dark mode (held), then on Offline mode (succeeds),
+  // then Dark mode fails. Before the fix, its rollback restored a copy of
+  // the whole list taken before either tap, wiping out Offline mode's vote.
+  const darkMode = later();
+  await boardWith(
+    {
+      "PUT /requests/7/vote": darkMode.route,
+      "PUT /requests/8/vote": () => respond(200, { voteCount: 6, hasVoted: true }),
+    },
+    { rows: [row(), row({ id: 8, title: "Offline mode", voteCount: 5 })] },
+  );
+  try {
+    await fireEvent.press(screen.getAllByLabelText("Vote")[0]);
+    await screen.findByText("▲ 3"); // Dark mode, optimistic
+    await fireEvent.press(screen.getByLabelText("Vote")); // only Offline mode still says "Vote"
+    await screen.findByText("▲ 6"); // Offline mode, the server's answer
+  } finally {
+    darkMode.release(respond(429, { detail: "Try again in 1 minute." }));
+  }
+
+  await screen.findByText("Try again in 1 minute.");
+  expect(screen.getByText("▲ 2")).toBeTruthy(); // Dark mode: back where it was
+  expect(screen.getByText("▲ 6")).toBeTruthy(); // Offline mode: keeps its vote
+});
+
+test("a copy that already shows your vote isn't counted twice", async () => {
+  // Finding 4: the request's page was loaded after an earlier vote, so it
+  // already says "voted, 3"; the board row is older ("not voted, 2"). Voting
+  // from the board sets both to "voted": the page must stay at 3, not 4.
+  const vote = later();
+  const { queryClient } = await boardWith({ "PUT /requests/7/vote": vote.route });
+  queryClient.setQueryData(["request", 7, "u1"], { ...row({ voteCount: 3, hasVoted: true }), description: "d" });
+  try {
+    await fireEvent.press(screen.getByLabelText("Vote"));
+    await screen.findByText("▲ 3"); // the board row, optimistic
+
+    // Checked before the server answers: its answer would hide the mistake.
+    expect(queryClient.getQueryData<{ voteCount: number }>(["request", 7, "u1"])?.voteCount).toBe(3);
+  } finally {
+    vote.release(respond(200, { voteCount: 3, hasVoted: true }));
+  }
+  await screen.findByLabelText("Remove your vote");
+});
+
+test("when the session has ended, the button signs you out and leads to sign in", async () => {
+  // Finding 5, U19: the vote got 401, and the refresh failed too, so
+  // apiFetch deleted the tokens. Before the fix, the app still looked
+  // signed in, and every tap failed again with nowhere to go.
+  await boardWith({
+    "PUT /requests/7/vote": () => respond(401),
+    "POST /auth/refresh": () => respond(401),
+  });
+
+  await fireEvent.press(screen.getByLabelText("Vote"));
+
+  await fireEvent.press(await screen.findByLabelText("Sign in to vote"));
+  expect(router.push).toHaveBeenCalledWith("/sign-in");
+});
+
+test("a board refresh the vote interrupted runs again once the vote settles", async () => {
+  // Finding 7: the vote cancels a board fetch in progress (it would
+  // overwrite the new count). Before the fix, that fetch was simply lost: a
+  // pull to refresh ended quietly on the old rows. The third load has the
+  // newest count (9), so it shows only if the refresh really runs again.
+  let loads = 0;
+  const pull = later();
+  const api = await boardWith({
+    "GET /requests?page=1": (request) => {
+      loads += 1;
+      if (loads === 2) {
+        return pull.route(request); // the refresh, held open
+      }
+      const fresh = loads === 1 ? row() : row({ voteCount: 9, hasVoted: true });
+      return respond(200, { items: [fresh], page: 1, hasMore: false });
+    },
+    "PUT /requests/7/vote": () => respond(200, { voteCount: 3, hasVoted: true }),
+  });
+  try {
+    void fireEvent(screen.getByTestId("board"), "refresh"); // pull to refresh
+    await waitFor(() => expect(api.calls.filter((c) => c.path === "/requests?page=1")).toHaveLength(2));
+
+    await fireEvent.press(screen.getByLabelText("Vote"));
+
+    expect(await screen.findByText("▲ 9")).toBeTruthy();
+  } finally {
+    pull.release(respond(200, { items: [row()], page: 1, hasMore: false })); // cancelled: ignored
+  }
 });
