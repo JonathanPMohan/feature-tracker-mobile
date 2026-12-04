@@ -72,7 +72,10 @@ public static class CommentEndpoints
         var (outcome, comment) = await comments.AddAsync(id, user.Id, input);
         return outcome switch
         {
-            AddOutcome.Created => TypedResults.Created($"/requests/{id}/comments", comment),
+            // No Location header: a 201's Location should point at the new
+            // comment, and comments have no URL of their own (/code-review on
+            // PR #10, finding 5). The body carries the comment.
+            AddOutcome.Created => TypedResults.Created((string?)null, comment),
             AddOutcome.Repeated => TypedResults.Ok(comment),
             AddOutcome.KeyUsedElsewhere => CommentRefusals.KeyUsedElsewhere(),
             _ => TypedResults.NotFound(), // RequestGone: deleted since step 2's lookup

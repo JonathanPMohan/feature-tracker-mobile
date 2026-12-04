@@ -30,7 +30,16 @@ export function CommentBox({ requestId }: { requestId: number }) {
   // harmless anyway (C12); this just avoids the extra request.
   const sending = useRef(false);
 
-  // A visitor: a way to sign in instead of a box they can't use (C3).
+  // Only a visitor gets the sign-in link (C3). While auth is still loading,
+  // or the API couldn't be reached to check your saved tokens, you may well
+  // be signed in: offering "Sign in" then would be wrong (/code-review on
+  // PR #10, finding 3).
+  if (state.status === "loading") {
+    return null;
+  }
+  if (state.status === "unreachable") {
+    return <Text style={styles.muted}>Can&apos;t reach the API right now, so comments can&apos;t be sent.</Text>;
+  }
   if (state.status !== "signedIn") {
     return (
       <Link href="/sign-in" style={styles.link}>
@@ -53,20 +62,40 @@ export function CommentBox({ requestId }: { requestId: number }) {
     setMessage(undefined);
 
     const result = await addComment(requestId, text, submissionKey);
-    sending.current = false;
-    setBusy(false);
+    // Released only once the result is fully handled (below): a tap during
+    // the thread update would otherwise resend with the old key.
+    const done = () => {
+      sending.current = false;
+      setBusy(false);
+    };
 
     if (result.ok) {
-      // Appears at once (C6): add the server's comment to the thread's cache.
-      // By id, so a retry the server recognized (200) isn't shown twice.
-      queryClient.setQueryData<CommentItem[] | null>(commentsKey(requestId), (comments) =>
-        comments && !comments.some((c) => c.id === result.comment.id) ? [...comments, result.comment] : comments,
-      );
+      // Appears at once (C6). The comment is saved on the server now, so:
+      //   - a thread reload still running (a 409's, or a refetch on focus)
+      //     started BEFORE the save, and would land with the older list and
+      //     remove it again: cancel it first;
+      //   - if the thread is loaded, add the server's comment, by id, so a
+      //     retry the server recognized (200) isn't shown twice;
+      //   - if it isn't (still loading, or "Couldn't load"), or a reload was
+      //     cancelled, reload it: the server's list now includes the comment.
+      // (/code-review on PR #10, finding 1.)
+      const key = commentsKey(requestId);
+      const reloading = queryClient.isFetching({ queryKey: key }) > 0;
+      await queryClient.cancelQueries({ queryKey: key });
+      const shown = queryClient.getQueryData<CommentItem[] | null>(key);
+      if (Array.isArray(shown) && !shown.some((c) => c.id === result.comment.id)) {
+        queryClient.setQueryData(key, [...shown, result.comment]);
+      }
+      if (!Array.isArray(shown) || reloading) {
+        void queryClient.invalidateQueries({ queryKey: key });
+      }
       setText("");
       setSubmissionKey(newSubmissionKey()); // the next comment is a new one (C13)
+      done();
       return;
     }
 
+    done();
     setFieldError(result.fieldError);
     setMessage(result.message);
     if (result.keyUsed) {

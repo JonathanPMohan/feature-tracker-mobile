@@ -260,3 +260,74 @@ test("when the session has ended, the box becomes a sign-in link", async () => {
 
   expect(await screen.findByText("Sign in to comment")).toBeTruthy();
 });
+
+// ---------- /code-review on PR #10 ----------
+// Each of these failed before its fix.
+
+test("a comment sent while the thread couldn't load still appears", async () => {
+  // Finding 1: the thread showed "Couldn't load the comments.", so there was
+  // no list to add to. Before the fix, the comment was saved and the box
+  // emptied, but nothing appeared until Retry. Now the thread reloads.
+  let loads = 0;
+  await pageWith({
+    "GET /requests/7/comments": () => (++loads === 1 ? respond(500) : respond(200, { items: [comment(5, "Hello")] })),
+    "POST /requests/7/comments": () => respond(201, comment(5, "Hello")),
+  });
+  await screen.findByText("Couldn't load the comments.");
+
+  await type("Hello");
+  await send();
+
+  expect(await screen.findByText("Hello", { exact: true })).toBeTruthy();
+});
+
+test("a thread reload that started before the save can't remove the new comment", async () => {
+  // Finding 1: a reload (here, as a refetch on focus would) was still
+  // running when the comment was saved. Before the fix, the comment was
+  // added, then the reload landed with the older, empty list and removed it.
+  let loads = 0;
+  let releaseReload!: (r: ReturnType<typeof respond>) => void;
+  const reload = new Promise<ReturnType<typeof respond>>((resolve) => (releaseReload = resolve));
+  const { queryClient } = await pageWith({
+    "GET /requests/7/comments": () => {
+      loads += 1;
+      if (loads === 1) return respond(200, { items: [] });
+      if (loads === 2) return reload; // started before the save, answers with the old list
+      return respond(200, { items: [comment(5, "Hello")] });
+    },
+    "POST /requests/7/comments": () => respond(201, comment(5, "Hello")),
+  });
+  await screen.findByText("No comments yet.");
+
+  try {
+    void queryClient.invalidateQueries({ queryKey: ["comments", 7] }); // the reload starts
+    await waitFor(() => expect(loads).toBe(2));
+    await type("Hello");
+    await send();
+    await screen.findByText("Hello", { exact: true });
+  } finally {
+    releaseReload(respond(200, { items: [] })); // the old list arrives late
+  }
+
+  // Give the late answer every chance to land, then check the comment stayed.
+  await waitFor(() => expect(loads).toBeGreaterThanOrEqual(3));
+  expect(await screen.findByText("Hello", { exact: true })).toBeTruthy();
+  expect(screen.queryByText("No comments yet.")).toBeNull();
+});
+
+test("with the API unreachable at startup, the box doesn't offer to sign in", async () => {
+  // Finding 3: tokens are saved, but /me couldn't be asked, so you may well
+  // be signed in. Before the fix, the box said "Sign in to comment".
+  await saveTokens(tokens("access-1"));
+  fakeApi({
+    "GET /health": () => respond(200),
+    "GET /me": () => Promise.reject(new TypeError("Network request failed")),
+    "GET /requests/7": () => respond(200, request),
+    "GET /requests/7/comments": () => respond(200, { items: [] }),
+  });
+  await renderWithProviders(<RequestScreen />);
+  await screen.findByText("Dark mode");
+
+  expect(await screen.findByText(/Can't reach the API right now/)).toBeTruthy();
+  expect(screen.queryByText("Sign in to comment")).toBeNull();
+});

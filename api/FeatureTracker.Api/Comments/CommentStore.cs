@@ -23,7 +23,7 @@ public enum AddOutcome
     /// <summary>The key was already used for a different comment: 409, nothing changed.</summary>
     KeyUsedElsewhere,
 
-    /// <summary>The request was deleted since step 2's lookup: 404.</summary>
+    /// <summary>The request was deleted since step 2's lookup (before or just after the insert): 404.</summary>
     RequestGone,
 }
 
@@ -101,10 +101,18 @@ public sealed class CommentStore(AppDbContext db)
             return (AddOutcome.RequestGone, null);
         }
 
+        // SingleOrDefault, not Single: the row can vanish between the insert
+        // and this read, if its request (or, from M8, the comment itself) is
+        // deleted in that gap. That's "the request is gone", not a 500
+        // (/code-review on PR #10, finding 2).
         var saved = await db.Comments
             .Where(c => c.AuthorId == authorId && c.SubmissionKey == input.SubmissionKey)
             .Select(c => new { c.RequestId, Item = new CommentItem(c.Id, c.Body, c.Author.DisplayName, c.CreatedAt) })
-            .SingleAsync();
+            .SingleOrDefaultAsync();
+        if (saved is null)
+        {
+            return (AddOutcome.RequestGone, null);
+        }
 
         if (inserted == 1)
         {

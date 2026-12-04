@@ -132,6 +132,7 @@ public sealed class CommentEndpointTests(PostgresFixture fixture)
         var comment = await JsonAsync(response);
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Null(response.Headers.Location); // no URL of its own to point at (PR #10 review, finding 5)
         Assert.Equal("Nice idea", comment.GetProperty("body").GetString()); // trimmed (C5)
         Assert.Equal("Ann", comment.GetProperty("authorName").GetString());
         Assert.Equal(1, await CommentsAsync(requestId));
