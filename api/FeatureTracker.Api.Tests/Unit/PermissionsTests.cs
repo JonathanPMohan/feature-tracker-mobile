@@ -96,4 +96,27 @@ public class PermissionsTests
 
         Assert.False(Permissions.CanVote(new AppUser(), futureStatus));
     }
+
+    // CanComment (M7): the rows from the spec's table. No status: by
+    // decision A, comments are allowed on every status.
+
+    [Fact]
+    public void A_visitor_cant_comment() // C4
+    {
+        Assert.False(Permissions.CanComment(null));
+    }
+
+    [Theory]
+    [InlineData(UserRole.User)]
+    [InlineData(UserRole.Admin)]
+    public void A_signed_in_user_or_admin_can_comment(UserRole role) // C3
+    {
+        Assert.True(Permissions.CanComment(new AppUser { Role = role }));
+    }
+
+    [Fact]
+    public void The_demo_account_cant_comment() // decision B
+    {
+        Assert.False(Permissions.CanComment(new AppUser { IsDemo = true }));
+    }
 }

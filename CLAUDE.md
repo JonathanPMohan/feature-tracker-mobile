@@ -19,7 +19,7 @@ A .NET API and an Expo mobile app for the feature request board. Jonathan is reb
 1. **Who is this?** The token gives the current user.
 2. **Are they allowed?** `Permissions` (Jonathan's).
 3. **Is the input valid?**
-4. **Under the rate limit?** This is the only step with a side effect (it uses quota), so nothing that can still refuse may run after it.
+4. **Under the rate limit?** This is the only step with a side effect (it uses quota), so nothing that can still refuse may run after it. **The one exception:** a refusal that only the save itself can detect without a race, decided by the database in step 5, such as a request deleted since step 2 (404, M6 and M7) or a submission key already used for a different comment (409, M7's decision D). A separate check before step 4 would be a second query that two requests at the same moment could both pass.
 5. **Do it:** EF Core query or transaction.
 
 Every rule is enforced **on the server**. Hiding a button in the app is a convenience, not a security control.

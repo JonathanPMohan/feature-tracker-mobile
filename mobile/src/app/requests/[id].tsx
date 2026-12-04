@@ -5,10 +5,13 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams } from "expo-router";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { fetchRequest } from "@/api/requests";
 import { useViewerKey } from "@/auth/useViewerKey";
+import { CommentBox } from "@/components/CommentBox";
+import { CommentThread } from "@/components/CommentThread";
+import { FormScreen } from "@/components/FormScreen";
 import { StatusBadge } from "@/components/StatusBadge";
 import { VoteButton } from "@/components/VoteButton";
 import { votes } from "@/format";
@@ -39,8 +42,11 @@ export default function RequestScreen() {
   }
 
   const request = query.data;
+  // M7: FormScreen, not a plain ScrollView. The page now has a text box, so
+  // it needs FormScreen's keyboard insets (and keeps the inset below iOS
+  // 26's glass header it already had).
   return (
-    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.container}>
+    <FormScreen>
       <Text accessibilityRole="header" style={styles.title}>
         {request.title}
       </Text>
@@ -64,7 +70,14 @@ export default function RequestScreen() {
       <Text selectable style={styles.description}>
         {request.description}
       </Text>
-    </ScrollView>
+
+      {/* M7: the conversation, then the box to join it. */}
+      <Text accessibilityRole="header" style={styles.section}>
+        Comments
+      </Text>
+      <CommentThread requestId={request.id} />
+      <CommentBox requestId={request.id} />
+    </FormScreen>
   );
 }
 
@@ -82,13 +95,13 @@ function Message({ text, onRetry }: { text: string; onRetry?: () => void }) {
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 24, gap: 10 },
   loading: { padding: 32 },
   title: { fontSize: 24, fontWeight: "700" },
   meta: { flexDirection: "row", alignItems: "center", gap: 8 },
   metaText: { fontSize: 14, color: "#666" },
   vote: { alignItems: "flex-start" },
   description: { fontSize: 16, lineHeight: 22, marginTop: 8 },
+  section: { fontSize: 18, fontWeight: "700", marginTop: 16 },
   message: { padding: 32, alignItems: "center", gap: 8 },
   link: { color: "#208AEF", fontSize: 15, fontWeight: "600" },
 });
