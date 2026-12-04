@@ -43,6 +43,10 @@ public sealed class OpenApiTests(PostgresFixture fixture)
         { "badtoken GET /requests",              "/requests",           "get",    HttpStatusCode.Unauthorized }, // V2b
         { "badtoken GET /requests/1",            "/requests/{id}",      "get",    HttpStatusCode.Unauthorized },
         { "visitor GET /requests/2147483000",    "/requests/{id}",      "get",    HttpStatusCode.NotFound },
+        { "visitor POST /requests/1/comments",   "/requests/{id}/comments", "post", HttpStatusCode.Unauthorized }, // M7
+        { "user POST /requests/2147483000/comments", "/requests/{id}/comments", "post", HttpStatusCode.NotFound },
+        { "demo POST /requests/{open}/comments", "/requests/{id}/comments", "post", HttpStatusCode.Forbidden },
+        { "visitor GET /requests/2147483000/comments", "/requests/{id}/comments", "get", HttpStatusCode.NotFound },
     };
 
     [Theory]
@@ -73,7 +77,14 @@ public sealed class OpenApiTests(PostgresFixture fixture)
 
         if (method == HttpMethod.Post)
         {
-            request.Content = JsonContent.Create(new { title = "A valid title", description = "A valid description." });
+            // Valid for either POST: each endpoint reads only its own fields.
+            request.Content = JsonContent.Create(new
+            {
+                title = "A valid title",
+                description = "A valid description.",
+                body = "A valid comment.",
+                submissionKey = Guid.NewGuid().ToString(),
+            });
         }
 
         if (who == "badtoken") // sent, but not one the server issued (V2b)
@@ -117,6 +128,7 @@ public sealed class OpenApiTests(PostgresFixture fixture)
     [Theory]
     [InlineData("/requests", new[] { "200", "401" })]               // V2b: a token sent but refused
     [InlineData("/requests/{id}", new[] { "200", "401", "404" })]
+    [InlineData("/requests/{id}/comments", new[] { "200", "404" })]   // M7: open to all, ignores tokens
     public async Task The_browse_endpoints_describe_every_response(string path, string[] expected)
     {
         Assert.Equal(expected, await ResponsesAsync(path, "get"));
@@ -128,6 +140,7 @@ public sealed class OpenApiTests(PostgresFixture fixture)
     [InlineData("/auth/refresh", new[] { "200", "401" })]
     [InlineData("/auth/demo", new[] { "200", "429" })]            // 20 per hour per IP
     [InlineData("/requests", new[] { "201", "400", "401", "403", "429" })]
+    [InlineData("/requests/{id}/comments", new[] { "200", "201", "400", "401", "403", "404", "409", "429" })] // M7
     public async Task Each_endpoint_describes_every_response_it_can_give(string path, string[] expected)
     {
         Assert.Equal(expected, await ResponsesAsync(path));

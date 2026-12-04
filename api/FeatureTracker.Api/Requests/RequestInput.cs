@@ -38,7 +38,12 @@ public static class RequestInput
     /// </summary>
     public static string Clean(string? text) => (text ?? "").Replace("\r\n", "\n").Trim();
 
-    private static void CheckText(Dictionary<string, string[]> errors, string field, string text, int max, string emptyMessage)
+    /// <summary>
+    /// S8's text rule for one field: at least one visible character, at most
+    /// <paramref name="max"/> characters the way Postgres counts. Shared with
+    /// M7's comment body (C5).
+    /// </summary>
+    internal static void CheckText(Dictionary<string, string[]> errors, string field, string text, int max, string emptyMessage)
     {
         if (!TextRules.HasVisibleCharacter(text))
         {

@@ -68,4 +68,30 @@ public static class Permissions
         // Only active requests take votes: an allow-list, so a new status stays closed until decided (decision A).
         return status is RequestStatus.Open or RequestStatus.Planned or RequestStatus.InProgress;
     }
+
+    /// <summary>
+    /// May this user add a comment? Asked by POST /requests/{id}/comments
+    /// (M7, C3, C10).
+    /// </summary>
+    /// <remarks>
+    /// No status parameter: decision A allows comments on every status.
+    /// Expected results (docs/specs/m7-comments.md): visitor false; user or
+    /// admin true; the demo account false (decision B). Jonathan's decision:
+    /// a plain bool with [NotNullWhen(true)], because true always means a
+    /// signed-in user, while false can mean a visitor or the demo.
+    /// </remarks>
+    public static bool CanComment([NotNullWhen(true)] AppUser? user)
+    {
+        if (user is null)
+        {
+            return false; // visitors must sign in
+        }
+
+        if (user.IsDemo)
+        {
+            return false; // the shared demo account can't comment (decision B)
+        }
+        return true; // any signed-in user or admin may comment (decision A)
+
+    }
 }

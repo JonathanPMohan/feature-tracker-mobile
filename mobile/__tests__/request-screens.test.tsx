@@ -36,11 +36,13 @@ describe("a request's page", () => {
           createdAt: "2026-11-30T10:00:00Z",
           hasVoted: false,
         }),
+      "GET /requests/7/comments": () => respond(200, { items: [] }), // M7: the page shows the thread too
     });
 
     await renderWithProviders(<RequestScreen />);
 
     expect(await screen.findByText("Dark mode")).toBeTruthy();
+    expect(await screen.findByText("No comments yet.")).toBeTruthy();
     expect(screen.getByText("Line one\nLine two")).toBeTruthy();
     expect(screen.getByText("In progress")).toBeTruthy();
     expect(screen.getByText("1 vote")).toBeTruthy();

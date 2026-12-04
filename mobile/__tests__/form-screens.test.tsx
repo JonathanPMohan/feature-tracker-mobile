@@ -16,15 +16,18 @@
 import { screen } from "@testing-library/react-native";
 import type { ComponentType } from "react";
 
+import RequestScreen from "@/app/requests/[id]";
 import SignInScreen from "@/app/sign-in";
 import NewRequestScreen from "@/app/requests/new";
 import SignUpScreen from "@/app/sign-up";
 import { FORM_SCREEN_TEST_ID } from "@/components/FormScreen";
 
+import { fakeApi, respond } from "../test-utils/fakeApi";
 import { renderWithProviders } from "../test-utils/renderWithProviders";
 
 jest.mock("expo-secure-store", () => require("../test-utils/secureStoreMock"));
 jest.mock("expo-router", () => require("../test-utils/expoRouterMock"));
+const { setParams } = jest.requireMock("expo-router") as typeof import("../test-utils/expoRouterMock");
 
 // Every screen with a form. Each new one gets added here.
 const formScreens: [string, ComponentType][] = [
@@ -61,4 +64,31 @@ test("the first field is inside the form's scroll container", async () => {
     node = node.parent;
   }
   expect(node).toBe(scrollView);
+});
+
+test("a request's page scrolls inside FormScreen: it has the comment box (M7)", async () => {
+  // Not in the list above: this screen needs a route parameter and an API
+  // answer before it shows anything. Seen as a visitor (the box is a sign-in
+  // link then), which is enough: the container is the same for everyone.
+  setParams({ id: "7" });
+  fakeApi({
+    "GET /requests/7": () =>
+      respond(200, {
+        id: 7,
+        title: "Dark mode",
+        description: "d",
+        status: "open",
+        voteCount: 0,
+        authorName: "Ann",
+        createdAt: "2026-11-30T10:00:00Z",
+        hasVoted: false,
+      }),
+    "GET /requests/7/comments": () => respond(200, { items: [] }),
+  });
+  await renderWithProviders(<RequestScreen />);
+
+  const scrollView = await screen.findByTestId(FORM_SCREEN_TEST_ID);
+
+  expect(scrollView.props.contentInsetAdjustmentBehavior).toBe("automatic");
+  expect(scrollView.props.automaticallyAdjustKeyboardInsets).toBe(true);
 });
