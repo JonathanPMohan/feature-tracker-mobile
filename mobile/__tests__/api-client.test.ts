@@ -145,3 +145,16 @@ test("a caller's abort still reaches fetch", async () => {
   const init = api.fetchMock.mock.calls[0][1] as RequestInit;
   expect(init.signal?.aborted).toBe(true);
 });
+
+// ---------- /code-review on PR #12, finding 5 ----------
+
+test("once a call settles, it stops listening to the caller's signal", async () => {
+  // A long-lived signal would otherwise collect one listener per call.
+  fakeApi({ "GET /requests": () => respond(200, {}) });
+  const caller = new AbortController();
+  const remove = jest.spyOn(caller.signal, "removeEventListener");
+
+  await apiFetch("/requests", { signal: caller.signal });
+
+  expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
+});

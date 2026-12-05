@@ -353,3 +353,26 @@ test("a pull to refresh the API never answers shows the message when the timeout
     jest.useRealTimers();
   }
 });
+
+test("an empty filter whose refresh failed shows one message, not two", async () => {
+  // /code-review on PR #12, finding 4: the header said "Showing what was
+  // loaded earlier" above "Couldn't load requests.".
+  let apiIsUp = true;
+  fakeApi({
+    ...health,
+    "GET /requests?page=1": () => respond(200, page(1, [])),
+    "GET /requests?page=1&status=shipped": () =>
+      apiIsUp ? respond(200, page(1, [])) : Promise.reject(new TypeError("Network request failed")),
+  });
+  await renderWithProviders(<BoardScreen />);
+  await screen.findByText("No active requests.");
+  await fireEvent.press(screen.getByText("Shipped"));
+  await screen.findByText("Nothing shipped yet.");
+
+  apiIsUp = false;
+  await act(() => screen.getByTestId("board").props.onRefresh());
+
+  expect(await screen.findByText("Couldn't refresh. Showing what was loaded earlier.")).toBeTruthy();
+  expect(screen.getByText("Nothing shipped yet.")).toBeTruthy();
+  expect(screen.queryByText("Couldn't load requests.")).toBeNull();
+});

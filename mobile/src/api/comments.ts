@@ -18,8 +18,8 @@ export function newSubmissionKey(): string {
 }
 
 /** GET /requests/{id}/comments: the thread, oldest first (C1), or null if there's no such request. */
-export async function fetchComments(requestId: number): Promise<CommentItem[] | null> {
-  const response = await apiFetch(`/requests/${requestId}/comments`);
+export async function fetchComments(requestId: number, signal?: AbortSignal): Promise<CommentItem[] | null> {
+  const response = await apiFetch(`/requests/${requestId}/comments`, { signal }); // cancellable (PR #12, finding 5)
   if (response.status === 404) {
     return null;
   }

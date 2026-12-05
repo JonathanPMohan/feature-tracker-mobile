@@ -43,6 +43,8 @@ Surveyed on `main` after M8:
 - **P1:** the same three branches as `CommentBox` (M7). The disabled-count look is the demo's (M6).
 - **P2:** `AbortSignal.timeout(ms)` on every `fetch` in `client.ts`, combined with any signal the caller passes (TanStack Query passes one, so cancelling a query still works). A timed-out request becomes the same network error as today.
   - **A timeout doesn't mean nothing happened.** The server may have saved it after the app stopped waiting. Votes are a "set" (V4) and comments carry a submission key (M7), so a retry is safe for both. **Submitting a request is not:** a retry after a timeout could save it twice. That's already true of a dropped connection today; the timeout only makes it more likely on a slow network. Out of scope for M9 (listed below), unless you want it in.
+  - **The limit covers the wait for an answer, not the body** (/code-review on PR #12, finding 3, skipped). The timer stops when the headers arrive, so an API that sends them and then stalls mid-body could still hold `response.json()`. Unlikely on a local network; covering it would mean reading every body inside `apiFetch`.
+  - **The query functions pass TanStack Query's signal on** (PR #12, finding 5), so cancelling a query (`cancelQueries`, leaving a screen) aborts the request instead of letting it run to the timeout.
 - **P3:** TanStack Query's `focusManager`, wired to React Native's `AppState` in the root layout, as TanStack's React Native guide shows. No package to install.
 - **P4:** a `RefreshControl` on `FormScreen`'s `ScrollView`, as an optional prop, so the forms don't get one.
 - **P5, P6:** text and a button in the existing empty and not-found branches. **P6's unknown route:** Expo Router's `+not-found.tsx` file convention.

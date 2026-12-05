@@ -127,6 +127,43 @@ describe("a request's page", () => {
     expect(screen.queryByText("Couldn't load this request.")).toBeNull();
   });
 
+  test("the refresh note's Retry refreshes the comments too, as the pull did", async () => {
+    // /code-review on PR #12, finding 2: Retry used to refetch only the request.
+    setParams({ id: "7" });
+    let apiIsUp = true;
+    const down = () => Promise.reject(new TypeError("Network request failed"));
+    const api = fakeApi({
+      "GET /requests/7": () =>
+        apiIsUp
+          ? respond(200, {
+              id: 7,
+              title: "Dark mode",
+              description: "Please",
+              status: "open",
+              voteCount: 1,
+              authorName: "Ann",
+              createdAt: "2026-11-30T10:00:00Z",
+              hasVoted: false,
+            })
+          : down(),
+      "GET /requests/7/comments": () => (apiIsUp ? respond(200, { items: [] }) : down()),
+    });
+    await renderWithProviders(<RequestScreen />);
+    await screen.findByText("Dark mode");
+    apiIsUp = false;
+    await act(() => screen.getByTestId(FORM_SCREEN_TEST_ID).props.refreshControl.props.onRefresh());
+    await screen.findAllByText("Couldn't refresh. Showing what was loaded earlier.");
+    const before = (path: string) => api.calls.filter((c) => c.path === path).length;
+    const [requestCalls, commentCalls] = [before("/requests/7"), before("/requests/7/comments")];
+
+    apiIsUp = true;
+    await fireEvent.press(screen.getAllByText("Retry")[0]); // the page's note, at the top
+
+    await waitFor(() => expect(before("/requests/7/comments")).toBe(commentCalls + 1));
+    expect(before("/requests/7")).toBe(requestCalls + 1);
+    await waitFor(() => expect(screen.queryByText("Couldn't refresh. Showing what was loaded earlier.")).toBeNull());
+  });
+
   test("an id that can't be one never asks the API", async () => {
     setParams({ id: "abc" });
     const api = fakeApi({});
@@ -240,4 +277,21 @@ describe("the submit form", () => {
 
     expect(await screen.findByText("Try again in 42 minutes.")).toBeTruthy();
   });
+});
+
+test("cancelling a request page's query really stops its fetch", async () => {
+  // /code-review on PR #12, finding 5: the query functions now pass
+  // TanStack Query's signal on, so cancelQueries (M8's deletes and status
+  // change) aborts the HTTP request instead of letting it run to the timeout.
+  setParams({ id: "7" });
+  const api = fakeApi({
+    "GET /requests/7": () => new Promise(() => {}), // still waiting
+  });
+  const { queryClient } = await renderWithProviders(<RequestScreen />);
+  await waitFor(() => expect(api.calls).toHaveLength(1));
+
+  await act(() => queryClient.cancelQueries({ queryKey: ["request", 7] }));
+
+  const init = api.fetchMock.mock.calls[0][1] as RequestInit;
+  expect(init.signal?.aborted).toBe(true);
 });

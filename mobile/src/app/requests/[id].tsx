@@ -34,7 +34,7 @@ export default function RequestScreen() {
   const query = useQuery({
     // M6: per viewer (V2a), since it says whether YOU voted.
     queryKey: ["request", requestId, viewer],
-    queryFn: () => fetchRequest(requestId),
+    queryFn: ({ signal }) => fetchRequest(requestId, signal),
     enabled: validId && viewer !== null, // "/requests/abc" never asks the API
   });
 
@@ -61,7 +61,9 @@ export default function RequestScreen() {
 
   return (
     <FormScreen onRefresh={refresh}>
-      {query.isRefetchError && <RefreshProblem onRetry={() => void query.refetch()} />}
+      {/* Retry does what the pull did: the request and the comments (PR #12, finding 2).
+          The thread shows its own note if its refresh failed. */}
+      {query.isRefetchError && <RefreshProblem onRetry={() => void refresh()} />}
       <Text accessibilityRole="header" style={styles.title}>
         {request.title}
       </Text>

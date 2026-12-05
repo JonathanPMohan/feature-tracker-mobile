@@ -1,10 +1,11 @@
 // A request's comments and the comment box (M7: C2, C3, C6, C13, decision D),
 // on the request's page, with a fake API.
 
-import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 
 import RequestScreen from "@/app/requests/[id]";
 import { saveTokens } from "@/auth/tokenStore";
+import { FORM_SCREEN_TEST_ID } from "@/components/FormScreen";
 
 import { fakeApi, respond, tokens, type FakeRequest } from "../test-utils/fakeApi";
 import { reset } from "../test-utils/secureStoreMock";
@@ -345,4 +346,24 @@ test.each([
   await screen.findByText("No comments yet.");
 
   expect(screen.queryByText("Start the conversation below.") !== null).toBe(invited);
+});
+
+// ---------- /code-review on PR #12, finding 1 ----------
+
+test("a failed refresh keeps the comments, with a note", async () => {
+  // Before the fix, a failed pull to refresh replaced a loaded thread with
+  // "Couldn't load the comments.", as the request page did before P2's fix.
+  let apiIsUp = true;
+  await pageWith({
+    "GET /requests/7/comments": () =>
+      apiIsUp ? respond(200, { items: [comment(1, "Useful")] }) : Promise.reject(new TypeError("Network request failed")),
+  });
+  await screen.findByText("Useful");
+
+  apiIsUp = false;
+  await act(() => screen.getByTestId(FORM_SCREEN_TEST_ID).props.refreshControl.props.onRefresh());
+
+  expect(await screen.findByText("Couldn't refresh. Showing what was loaded earlier.")).toBeTruthy();
+  expect(screen.getByText("Useful")).toBeTruthy();
+  expect(screen.queryByText("Couldn't load the comments.")).toBeNull();
 });

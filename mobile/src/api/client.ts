@@ -56,10 +56,11 @@ export class ApiTimeoutError extends Error {
 async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
   const controller = new AbortController();
   const callerSignal = init.signal;
+  const abort = () => controller.abort();
   if (callerSignal?.aborted) {
     controller.abort();
   } else {
-    callerSignal?.addEventListener("abort", () => controller.abort(), { once: true });
+    callerSignal?.addEventListener("abort", abort, { once: true });
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -77,6 +78,7 @@ async function fetchWithTimeout(url: string, init: RequestInit): Promise<Respons
     return await Promise.race([fetch(url, { ...init, signal: controller.signal }), timeout]);
   } finally {
     clearTimeout(timer);
+    callerSignal?.removeEventListener("abort", abort); // PR #12, finding 5
   }
 }
 

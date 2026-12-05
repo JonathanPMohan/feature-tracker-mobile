@@ -49,7 +49,7 @@ export default function BoardScreen() {
   const query = useInfiniteQuery({
     queryKey: ["requests", filter, viewer],
     enabled: viewer !== null, // wait for auth at startup: one fetch, as the right person
-    queryFn: ({ pageParam }) => fetchRequestPage(filter, pageParam),
+    queryFn: ({ pageParam, signal }) => fetchRequestPage(filter, pageParam, signal),
     initialPageParam: 1,
     // undefined means "no more pages": the list stops asking.
     getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
@@ -205,7 +205,9 @@ function EmptyState({ query, filter }: { query: UseInfiniteQueryResult<unknown>;
   if (query.isPending) {
     return <ActivityIndicator style={styles.footer} />;
   }
-  if (query.isError) {
+  // Only when nothing has loaded yet: a failed refresh of an empty list says
+  // so in the header instead (/code-review on PR #12, finding 4).
+  if (query.isLoadingError) {
     return (
       <View style={styles.empty}>
         <Text style={styles.problem}>Couldn&apos;t load requests.</Text>
