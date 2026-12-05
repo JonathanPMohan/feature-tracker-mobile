@@ -88,7 +88,7 @@ Both were waiting for something that can delete. With the lock, both close the s
 | `Admin/AdminEndpoints.cs`                                      | `PATCH /requests/{id}/status`, `DELETE /requests/{id}`, `DELETE /comments/{id}`, each with a marked method for steps 1 and 2 | Claude, 🧑 the slots                 |
 | `Admin/AdminStore.cs`                                          | Setting a status, deleting a request, deleting a comment                                                                     | Claude                               |
 | `Votes/VoteStore.cs`                                           | The transaction and the `FOR SHARE` lock in step 5 (#14, A11)                                                                | Claude                               |
-| `Votes/VoteEndpoints.cs`                                       | `MayStillVoteAsync`: your check on the locked status (option 1 of F)                                                         | 🧑 Jonathan                          |
+| `Votes/VoteEndpoints.cs`                                       | `MayStillVote`: your check on the locked status (option 1 of F)                                                         | 🧑 Jonathan                          |
 | `Comments/CommentStore.cs`                                     | The same lock around the comment insert (A12)                                                                                | Claude                               |
 | `mobile/src/components/AdminControls.tsx`, `CommentThread.tsx` | The status control, "Delete request" with confirmation, "Delete" on each comment                                             | Claude                               |
 | `Integration/AdminRefusalTests.cs`                             | The refusal tests: visitor, user and demo × each admin endpoint (decision D)                                                 | 🧑 Jonathan (Claude stubs the names) |
@@ -118,7 +118,7 @@ They look the same today; that's decision C's point. If authors may one day dele
 
 Three near-identical methods. If you'd rather write one private helper that each calls with its own check (a `Func<AppUser?, bool>`), that's your call.
 
-**3. `MayStillVoteAsync`** (#14, decision F option 1): given the user and the request's status as read **under the lock**, return `null` to let the vote go ahead, or the same 403 as your step 2c. The store calls it inside the transaction.
+**3. `MayStillVote`** (#14, decision F option 1): given the user and the request's status as read **under the lock**, return `null` to let the vote go ahead, or the same 403 as your step 2c. The store calls it inside the transaction. A plain method, not `async`: it only decides, from what it's given.
 
 **4. `AdminRefusalTests.cs`** (decision D): visitor (401), user (403) and demo (403) for each of the three endpoints, each also proving **nothing changed** in the database. Claude writes the file with the test names and one finished example, the rest throwing `NotImplementedException`. You've read seven endpoint test files; the building blocks (`SignedInUserAsync`, `DemoTokenAsync`, the `Sql` helpers) are the same.
 
@@ -135,6 +135,8 @@ Three near-identical methods. If you'd rather write one private helper that each
 | `mobile/__tests__/admin.test.tsx`   | unit        | A1: an admin sees the controls, others don't; a status change shows at once and the board is marked stale; "Delete request" asks first, then lands on the board; "Cancel" deletes nothing; a comment's delete removes only it; an already-deleted 404 is treated as done |
 
 ## The walkthrough: watch the lock
+
+> **Skipped in M8 (Jonathan's call).** The automated tests in `Integration/RequestLockTests.cs` cover #14, A11 and A12: each one holds a change uncommitted on a second connection, confirms in `pg_stat_activity` that the API's request is waiting on the lock, and then checks the outcome. So M8 has no "Walkthrough: what I saw" section. The steps stay below for reference.
 
 Once M8 works and its tests pass, you run this with me. It's the part of #14 the tests can show but can't make you feel:
 
@@ -208,5 +210,3 @@ A UI for making admins (the script stays), an audit log of who changed what, edi
 **F.** Option 1: keep step 2's early check, and check again under the lock in step 5. Common refusals stay cheap and use no quota, and the lock is held only for the write. The check under the lock is what closes the race.
 
 **The three checks return bool with [NotNullWhen(true)].** False means either a visitor or a signed-in non-admin, so it can't promise "no user". True always means a signed-in admin, so the attribute is honest.
-
-## Walkthrough: what I saw

@@ -94,4 +94,31 @@ public static class Permissions
         return true; // any signed-in user or admin may comment (decision A)
 
     }
+
+    // ---------- M8: admin (decision C: one check per action) ----------
+    // Expected results (docs/specs/m8-admin.md): visitor, user and demo
+    // false; admin true. Jonathan's decision: a plain bool with
+    // [NotNullWhen(true)], because true always means a signed-in admin.
+
+    /// <summary>May this user change a request's status? Asked by PATCH /requests/{id}/status (A2).</summary>
+    public static bool CanChangeStatus([NotNullWhen(true)] AppUser? user)
+    {
+        return user is { Role: UserRole.Admin };
+    }
+
+    /// <summary>May this user delete a request? Asked by DELETE /requests/{id} (A2).</summary>
+    public static bool CanDeleteRequest([NotNullWhen(true)] AppUser? user)
+    {
+        return user is { Role: UserRole.Admin };
+    }
+
+    /// <summary>
+    /// May this user delete a comment? Asked by DELETE /comments/{id} (A2).
+    /// If authors may one day delete their own, only this one changes (and
+    /// gains the comment as a parameter).
+    /// </summary>
+    public static bool CanDeleteComment([NotNullWhen(true)] AppUser? user)
+    {
+        return user is { Role: UserRole.Admin };
+    }
 }

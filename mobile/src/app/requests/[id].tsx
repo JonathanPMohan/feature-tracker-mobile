@@ -9,6 +9,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 
 import { fetchRequest } from "@/api/requests";
 import { useViewerKey } from "@/auth/useViewerKey";
+import { AdminControls } from "@/components/AdminControls";
 import { CommentBox } from "@/components/CommentBox";
 import { CommentThread } from "@/components/CommentThread";
 import { FormScreen } from "@/components/FormScreen";
@@ -70,6 +71,9 @@ export default function RequestScreen() {
       <Text selectable style={styles.description}>
         {request.description}
       </Text>
+
+      {/* M8: an admin's status control and "Delete request" (nothing for anyone else). */}
+      <AdminControls request={request} />
 
       {/* M7: the conversation, then the box to join it. */}
       <Text accessibilityRole="header" style={styles.section}>

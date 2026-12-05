@@ -1,7 +1,6 @@
 using FeatureTracker.Api.Data;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 
 namespace FeatureTracker.Api.Votes;
 
@@ -27,46 +26,70 @@ public sealed class VoteStore(AppDbContext db)
             .SingleOrDefaultAsync();
 
     /// <summary>
-    /// Sets this user's vote to yes or no, then reads the new count (V4).
-    /// Returns <c>null</c> if the request no longer exists.
+    /// Sets this user's vote to yes or no, then reads the new count (V4),
+    /// all under the request's row lock (M8, issue #14).
     /// </summary>
+    /// <param name="mayStillVote">
+    /// Jonathan's check on the status as it is NOW, under the lock: <c>null</c>
+    /// to go ahead, or the refusal to send.
+    /// </param>
+    /// <returns>
+    /// The new count; or the refusal; or neither, if the request no longer
+    /// exists (404, for a vote or an unvote alike: A11).
+    /// </returns>
     /// <remarks>
+    /// <para>
     /// "Set", not "flip", so both are safe to repeat:
     /// - yes: <c>INSERT … ON CONFLICT DO NOTHING</c>. A second yes hits
     ///   Jonathan's (request_id, user_id) primary key and does nothing.
     /// - no: <c>DELETE</c>. A second no deletes nothing.
-    /// Neither needs to read first, so twenty at once can't race into two
-    /// votes or an error: the database's key decides.
+    /// </para>
     /// <para>
-    /// <c>ExecuteSqlInterpolatedAsync</c> turns each <c>{value}</c> in the
-    /// string into a SQL parameter, never pasted text, so this is as safe
-    /// as LINQ.
+    /// The transaction (M8): step 2 checked the status earlier, without a
+    /// lock, so an admin could have changed it since. Here the row is locked
+    /// <c>FOR SHARE</c>, the status read again, and asked about again, and the
+    /// vote written, before anything can change it. Commit releases the
+    /// lock. Returning early without committing rolls back: nothing was
+    /// written yet anyway.
+    /// </para>
+    /// <para>
+    /// No foreign-key catch any more: with the row locked, the request
+    /// can't be deleted before the insert (it was PR #8's finding 6, and it
+    /// caught a missing user's error too).
+    /// <c>ExecuteSqlInterpolatedAsync</c> turns each <c>{value}</c> into a SQL
+    /// parameter, never pasted text.
     /// </para>
     /// </remarks>
-    public async Task<VoteResponse?> SetVoteAsync(int requestId, string userId, bool voted)
+    public async Task<(VoteResponse? Response, IResult? Refusal)> SetVoteAsync(
+        int requestId, string userId, bool voted, Func<RequestStatus, IResult?> mayStillVote)
     {
-        try
+        await using var transaction = await db.Database.BeginTransactionAsync();
+
+        var status = await db.LockRequestForShareAsync(requestId);
+        if (status is null)
         {
-            if (voted)
-            {
-                await db.Database.ExecuteSqlInterpolatedAsync(
-                    $"INSERT INTO votes (request_id, user_id) VALUES ({requestId}, {userId}) ON CONFLICT DO NOTHING");
-            }
-            else
-            {
-                await db.Database.ExecuteSqlInterpolatedAsync(
-                    $"DELETE FROM votes WHERE request_id = {requestId} AND user_id = {userId}");
-            }
+            return (null, null); // deleted since step 2: 404, also for an unvote (A11)
         }
-        catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+
+        if (mayStillVote(status.Value) is { } refusal)
         {
-            // The request was deleted between step 2's lookup and this insert.
-            // (Admins can delete requests from M8.) Same answer as "no such request".
-            return null;
+            return (null, refusal); // decided since step 2 (#14)
+        }
+
+        if (voted)
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO votes (request_id, user_id) VALUES ({requestId}, {userId}) ON CONFLICT DO NOTHING");
+        }
+        else
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"DELETE FROM votes WHERE request_id = {requestId} AND user_id = {userId}");
         }
 
         var count = await db.Votes.CountAsync(v => v.RequestId == requestId);
-        return new VoteResponse(count, voted);
+        await transaction.CommitAsync();
+        return (new VoteResponse(count, voted), null);
     }
 }
 

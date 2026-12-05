@@ -47,6 +47,11 @@ public sealed class OpenApiTests(PostgresFixture fixture)
         { "user POST /requests/2147483000/comments", "/requests/{id}/comments", "post", HttpStatusCode.NotFound },
         { "demo POST /requests/{open}/comments", "/requests/{id}/comments", "post", HttpStatusCode.Forbidden },
         { "visitor GET /requests/2147483000/comments", "/requests/{id}/comments", "get", HttpStatusCode.NotFound },
+        { "visitor PATCH /requests/1/status",    "/requests/{id}/status", "patch", HttpStatusCode.Unauthorized }, // M8
+        { "user PATCH /requests/1/status",       "/requests/{id}/status", "patch", HttpStatusCode.Forbidden },
+        { "visitor DELETE /requests/1",          "/requests/{id}",      "delete", HttpStatusCode.Unauthorized },
+        { "user DELETE /requests/1",             "/requests/{id}",      "delete", HttpStatusCode.Forbidden },
+        { "user DELETE /comments/1",             "/comments/{id}",      "delete", HttpStatusCode.Forbidden },
     };
 
     [Theory]
@@ -75,15 +80,16 @@ public sealed class OpenApiTests(PostgresFixture fixture)
         var (who, method, url) = (parts[0], new HttpMethod(parts[1]), parts[2]);
         var request = new HttpRequestMessage(method, url);
 
-        if (method == HttpMethod.Post)
+        if (method == HttpMethod.Post || method == HttpMethod.Patch)
         {
-            // Valid for either POST: each endpoint reads only its own fields.
+            // Valid for any POST or PATCH here: each endpoint reads only its own fields.
             request.Content = JsonContent.Create(new
             {
                 title = "A valid title",
                 description = "A valid description.",
                 body = "A valid comment.",
                 submissionKey = Guid.NewGuid().ToString(),
+                status = "shipped",
             });
         }
 
@@ -144,5 +150,14 @@ public sealed class OpenApiTests(PostgresFixture fixture)
     public async Task Each_endpoint_describes_every_response_it_can_give(string path, string[] expected)
     {
         Assert.Equal(expected, await ResponsesAsync(path));
+    }
+
+    [Theory]
+    [InlineData("/requests/{id}/status", "patch", new[] { "200", "400", "401", "403", "404" })] // M8
+    [InlineData("/requests/{id}", "delete", new[] { "204", "401", "403", "404" })]
+    [InlineData("/comments/{id}", "delete", new[] { "204", "401", "403", "404" })]
+    public async Task The_admin_endpoints_describe_every_response(string path, string method, string[] expected)
+    {
+        Assert.Equal(expected, await ResponsesAsync(path, method));
     }
 }

@@ -34,7 +34,12 @@ public sealed class VoteStoreTests(PostgresFixture fixture)
     private async Task<VoteResponse?> SetAsync(int requestId, string userId, bool voted)
     {
         using var scope = fixture.Factory.Services.CreateScope();
-        return await scope.ServiceProvider.GetRequiredService<VoteStore>().SetVoteAsync(requestId, userId, voted);
+        // `_ => null`: the check under the lock always says yes here. These
+        // tests are about "set, not flip"; the lock's own tests are in
+        // RequestLockTests.
+        var (response, _) = await scope.ServiceProvider.GetRequiredService<VoteStore>()
+            .SetVoteAsync(requestId, userId, voted, _ => null);
+        return response;
     }
 
     private Task<long> VotesAsync(int requestId) =>

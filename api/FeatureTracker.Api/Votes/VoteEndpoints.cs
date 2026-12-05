@@ -55,10 +55,13 @@ public static class VoteEndpoints
             return tooMany;
         }
 
-        // 5. Do it: set the vote, read the new count (V4).
-        return await votes.SetVoteAsync(id, user.Id, voted) is { } result
-            ? TypedResults.Ok(result)
-            : TypedResults.NotFound(); // deleted since step 2's lookup
+        // 5. Do it, under the request's row lock (M8, #14): check the status
+        //    again as it is NOW (Jonathan's MayStillVote), set the vote, read
+        //    the new count (V4). A refusal here comes after step 4 on purpose:
+        //    only the locked read can tell, race-free (CLAUDE.md's exception).
+        var (result, lockedRefusal) = await votes.SetVoteAsync(id, user.Id, voted, status => MayStillVote(user, status));
+        return result is not null ? TypedResults.Ok(result)
+            : lockedRefusal ?? TypedResults.NotFound(); // NotFound: deleted since step 2's lookup (A11)
     }
 
     private static async Task<(AppUser? User, IResult? Refusal)> IdentifyAndAuthorizeAsync(
@@ -83,14 +86,41 @@ public static class VoteEndpoints
         // 2c. May they vote on it? Say why not, so they know what they can do (V10).
         if (!Permissions.CanVote(user, status.Value))
         {
-            var message = user.IsDemo
-                ? "The demo account can't vote. Sign up to vote on requests."
-                : "Voting is closed: this request has been decided.";
-            return (null, VoteRefusals.Forbidden(message));
+            return (null, VoteRefusals.Forbidden(VoteRefusalMessage(user)));
         }
 
         return (user, null);
     }
+
+    /// <summary>
+    /// Step 5's check under the lock (🧑 Jonathan, M8, issue #14, decision F
+    /// option 1): may this user still vote, given the request's status as
+    /// read NOW, with its row locked?
+    /// </summary>
+    /// <returns>
+    /// <c>null</c> to let the vote go ahead, or the same 403 as your step 2c
+    /// (<c>VoteRefusals.Forbidden(message)</c>), with the same message. Step
+    /// 2c already refused the demo, so in practice this refuses a request
+    /// decided since step 2.
+    /// </returns>
+    private static IResult? MayStillVote(AppUser user, RequestStatus lockedStatus)
+    {
+        if (Permissions.CanVote(user, lockedStatus))
+        {
+            return null; // still allowed: go ahead with the vote
+        }
+
+        // Refused under the lock: in practice, the request was decided since step 2.
+        return VoteRefusals.Forbidden(VoteRefusalMessage(user));
+
+
+    }
+
+    /// <summary>Why this user can't vote: the same message in step 2c and under the lock.</summary>
+    private static string VoteRefusalMessage(AppUser user) =>
+        user.IsDemo
+            ? "The demo account can't vote. Sign up to vote on requests."
+            : "Voting is closed: this request has been decided.";
 
     /// <summary>
     /// Step 4 (🧑 Jonathan, M6): 60 vote changes per user per minute (V7).
