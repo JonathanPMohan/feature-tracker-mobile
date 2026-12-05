@@ -166,6 +166,10 @@ builder.Services.AddScoped<AdminStore>(); // M8
 // TypeScript types are generated from it (M5).
 builder.Services.AddOpenApi();
 
+// M9, P8: Problem Details (RFC 9457) is the shape every refusal already has.
+// This registers the writer the exception handler below uses for 500s.
+builder.Services.AddProblemDetails();
+
 var app = builder.Build();
 
 // Terminal commands (U15, U16): `dotnet run -- make-admin <email>` or
@@ -174,6 +178,18 @@ var app = builder.Build();
 if (await CommandLine.TryRunAsync(args, app.Services, Console.Out) is { } exitCode)
 {
     return exitCode;
+}
+
+// M9, P8: an exception nobody caught becomes a 500 with a Problem Details
+// body ({ type, title, status }), never the exception's message or stack
+// trace, so the app (and anyone else) can always parse an error. Before
+// this, it was a 500 with an empty body. The error itself goes to the log.
+// Development keeps ASP.NET Core's developer exception page, with all the
+// details, which only ever shows on your Mac. The Next.js comparison:
+// production builds hide a server error's details behind a digest.
+if (!app.Environment.IsDevelopment())
+{
+    app.UseExceptionHandler();
 }
 
 // Middleware: runs for every request, in this order, before the endpoint.

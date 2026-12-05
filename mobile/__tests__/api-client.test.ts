@@ -1,6 +1,6 @@
 // apiFetch: the token header, and the refresh-once-then-retry flow (U19).
 
-import { apiFetch, SignedOutError } from "@/api/client";
+import { API_TIMEOUT_MS, ApiTimeoutError, apiFetch, describeFetchError, SignedOutError } from "@/api/client";
 import { saveTokens } from "@/auth/tokenStore";
 
 import { fakeApi, respond, tokens } from "../test-utils/fakeApi";
@@ -92,4 +92,56 @@ test("two requests that both hit a 401 share one refresh", async () => {
   await Promise.all([apiFetch("/me"), apiFetch("/me")]);
 
   expect(api.calls.filter((c) => c.path === "/auth/refresh")).toHaveLength(1);
+});
+
+// ---------- M9, P2: no call waits forever ----------
+
+test("a call the API never answers gives up after the timeout, as unreachable", async () => {
+  // iOS would wait about a minute when the phone can't route to the API
+  // (on cellular, or the Mac asleep). Fake timers skip the 15 seconds.
+  jest.useFakeTimers();
+  try {
+    fakeApi({ "GET /requests": () => new Promise(() => {}) }); // never answers
+
+    const call = apiFetch("/requests");
+    const settled = expect(call).rejects.toBeInstanceOf(ApiTimeoutError);
+    await jest.advanceTimersByTimeAsync(API_TIMEOUT_MS);
+    await settled;
+
+    const error = await call.catch((e: unknown) => e);
+    expect(describeFetchError(error)).toMatch(/Couldn't reach the API/); // the same message as no network
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("a call answered in time isn't cut off, and tells fetch it may stop", async () => {
+  jest.useFakeTimers();
+  try {
+    const api = fakeApi({ "GET /requests": () => respond(200, { items: [] }) });
+
+    const response = await apiFetch("/requests");
+    await jest.advanceTimersByTimeAsync(API_TIMEOUT_MS * 2); // the timer was cleared: nothing happens
+
+    expect(response.status).toBe(200);
+    const init = api.fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.signal).toBeInstanceOf(AbortSignal); // a real fetch is told to stop on timeout
+    expect(init.signal?.aborted).toBe(false);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("a caller's abort still reaches fetch", async () => {
+  // TanStack Query cancels a query (cancelQueries) through a signal.
+  const api = fakeApi({ "GET /requests": () => new Promise(() => {}) });
+  const caller = new AbortController();
+
+  void apiFetch("/requests", { signal: caller.signal }).catch(() => {});
+  await Promise.resolve(); // let apiFetch reach fetch
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  caller.abort();
+
+  const init = api.fetchMock.mock.calls[0][1] as RequestInit;
+  expect(init.signal?.aborted).toBe(true);
 });

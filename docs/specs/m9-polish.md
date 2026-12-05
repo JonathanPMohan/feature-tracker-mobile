@@ -46,7 +46,7 @@ Surveyed on `main` after M8:
 - **P3:** TanStack Query's `focusManager`, wired to React Native's `AppState` in the root layout, as TanStack's React Native guide shows. No package to install.
 - **P4:** a `RefreshControl` on `FormScreen`'s `ScrollView`, as an optional prop, so the forms don't get one.
 - **P5, P6:** text and a button in the existing empty and not-found branches. **P6's unknown route:** Expo Router's `+not-found.tsx` file convention.
-- **P7:** Expo Router's `ErrorBoundary` export from the root layout, which receives `error` and `retry`. (Both P6 and P7 are checked against the SDK 58 docs before coding, per `mobile/AGENTS.md`.)
+- **P7:** Expo Router's `ErrorBoundary` export, which receives `error` and `retry` (checked against the current docs, per `mobile/AGENTS.md`). **Each screen exports its own** (`ScreenErrorBoundary.tsx`): a screen's boundary keeps the navigator and its header on screen, so "Back to the board" can work. The board's only offers "Try again". The root layout keeps a last-resort one with "Try again" only, because it replaces the whole navigator.
 - **P8:** `builder.Services.AddProblemDetails()` and `app.UseExceptionHandler()`, the .NET 10 built-ins. In Development the developer exception page stays.
 - **P9:** see decision D.
 - **P10:** a Mermaid diagram (GitHub draws it), the request flow through the five steps, a "Who writes what" note about how it was built, and the screenshots you take on the iPhone.
@@ -76,17 +76,17 @@ Surveyed on `main` after M8:
 
 ## Tests (Claude)
 
-| File                                  | Covers                                                                                                                                                         |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `__tests__/vote-button.test.tsx`      | P1: loading shows a disabled count with no sign-in; unreachable shows the note; only signed out offers "Sign in to vote" (like `comments.test.tsx`'s M7 case)  |
-| `__tests__/client.test.ts`            | P2: a fetch that never answers fails after the timeout with the network message (Jest's fake timers); a caller's abort still cancels                           |
-| `__tests__/focus.test.tsx`            | P3: an `AppState` change to `active` refetches a stale query, and not a fresh one                                                                              |
-| `__tests__/request-page.test.tsx`     | P4: pulling refetches the request and the comments. P6: a missing request shows the message and "Back to the board" goes to `/`                                |
-| `__tests__/board.test.tsx`            | P5: each filter's empty text; Active offers "Submit a request" signed in, "Sign in to submit one" signed out                                                   |
-| `__tests__/comments.test.tsx`         | P5: the empty thread's invitation, only for someone who can comment                                                                                            |
-| `__tests__/errors.test.tsx`           | P6: the not-found screen. P7: the error boundary shows its screen, hides the error's text, and "Try again" calls `retry`                                       |
-| `Integration/ErrorHandlingTests.cs`   | P8: an endpoint that throws (a test-only one, mapped by a test `ApiFactory`) answers 500 Problem Details with no exception text, in the Production environment |
-| `Integration/CommentEndpointTests.cs` | P9: the answer decision D picks, for a retry whose earlier comment was deleted                                                                                 |
+| File                                   | Covers                                                                                                                                                                         |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `__tests__/vote-button.test.tsx`       | P1: loading shows a disabled count with no sign-in; unreachable shows the note, not "Sign in to vote"                                                                         |
+| `__tests__/api-client.test.ts`         | P2: a fetch that never answers fails after the timeout with the network message (Jest's fake timers); one answered in time isn't cut off; a caller's abort still reaches fetch |
+| `__tests__/app-focus.test.tsx`         | P3: returning to the app refetches a stale query, and not a fresh one; the listener is removed on unmount                                                                      |
+| `__tests__/request-screens.test.tsx`   | P4: pulling refetches the request and the comments. P6: a missing request says so, and "Back to the board" goes to `/`                                                        |
+| `__tests__/board.test.tsx`             | P5: each filter's empty text; Active offers "Submit a request" signed in and "Sign in to submit one" signed out; a status filter offers neither                                |
+| `__tests__/comments.test.tsx`          | P5: the empty thread's invitation, only for someone who can comment                                                                                                            |
+| `__tests__/error-screens.test.tsx`     | P6: the not-found screen. P7: the boundary hides the error's text; "Try again" calls `retry`; every screen exports a boundary                                                  |
+| `Integration/ErrorHandlingTests.cs`    | P8: with the database unreachable, `GET /requests` throws inside EF Core and answers 500 Problem Details with no exception text; a bodiless 404 stays bodiless                  |
+| `Integration/CommentStoreTests.cs`     | P9: an EF Core interceptor deletes the earlier comment just before the read-back: `Removed` (409). And decision D's accepted case: a retry after the delete is saved again (201) |
 
 Each new test is checked by breaking the code on purpose and seeing it fail, as in M6–M8.
 
@@ -98,6 +98,15 @@ Each new test is checked by breaking the code on purpose and seeing it fail, as 
 - **P4:** pull down on a request page after changing its status from another account.
 - **P5, P6:** an empty filter; a deleted request; for the unknown route, open `exp://<your-ip>:8081/--/nope` in Safari on the phone (Expo Go opens it).
 - The screenshots.
+
+### Found by the P2 check
+
+P2 failed on the iPhone, for two reasons the Jest tests couldn't see:
+
+- **Retries.** The app's query cache kept TanStack Query's default of 3 more tries, and the test helper turns retries off. With the 15-second timeout, an unreachable API meant about a minute before any message. Now (`api/queryClient.ts`, `shouldRetry`) only a 5xx is tried again, once. "Couldn't reach the API" already offers Retry and pull to refresh. `query-client.test.tsx` uses the app's real client, so the setting can't hide behind the helper again.
+- **A failed refresh said nothing.** With rows on screen, a failed pull to refresh stopped the spinner and left the old list looking current. On the request page, it replaced the whole page with "Couldn't load this request." Both now keep what's shown and add "Couldn't refresh. Showing what was loaded earlier." with Retry (`RefreshProblem`). The full-page message is only for a first load that failed (`isLoadingError`).
+- **The request page's loading spinner was out of sight.** It sat at the top of the screen, under iOS 26's glass header, so a slow first load looked like an empty page for 15 seconds. It's centered now. (The same trap as M3's `FormScreen`; Jest can't see layout.)
+- **The recheck** showed the message late once, before working twice: with the board fresh (6 seconds after loading) and stale (over 2 minutes). The likeliest cause of the late one is that the phone was still running the code from before the retry fix. Temporary logging, since removed, also showed why logs can't help here: with Wi-Fi off, the phone can't send them to Metro.
 
 ## Coming from Next.js
 

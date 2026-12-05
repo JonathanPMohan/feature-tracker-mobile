@@ -29,7 +29,7 @@ export const statusLabels: Record<RequestStatus, string> = {
 
 /** Thrown when the API answers with something the screen can't use. */
 export class ApiError extends Error {
-  constructor(status: number) {
+  constructor(readonly status: number) {
     super(`The API answered ${status}.`);
     this.name = "ApiError";
   }

@@ -70,7 +70,15 @@ export function CommentThread({ requestId }: { requestId: number }) {
 
   const comments = query.data ?? [];
   if (comments.length === 0) {
-    return <Text style={styles.muted}>No comments yet.</Text>;
+    // M9, P5: invite the first comment, but only someone who can post one
+    // (not a visitor, nor the demo: CommentBox below says why for them).
+    const canComment = state.status === "signedIn" && !state.user.isDemo;
+    return (
+      <View>
+        <Text style={styles.muted}>No comments yet.</Text>
+        {canComment && <Text style={styles.muted}>Start the conversation below.</Text>}
+      </View>
+    );
   }
 
   return (

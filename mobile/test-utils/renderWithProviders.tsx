@@ -7,8 +7,10 @@ import type { ReactElement } from "react";
 
 import { AuthProvider } from "@/auth/AuthContext";
 
-export async function renderWithProviders(ui: ReactElement) {
-  const queryClient = new QueryClient({
+// `options.queryClient`: a test of the app's own query settings
+// (api/queryClient.ts) passes the app's client instead.
+export async function renderWithProviders(ui: ReactElement, options: { queryClient?: QueryClient } = {}) {
+  const queryClient = options.queryClient ?? new QueryClient({
     defaultOptions: {
       queries: {
         retry: false, // a failed request fails at once, instead of retrying 3 times with delays

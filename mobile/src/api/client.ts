@@ -7,6 +7,8 @@
 //   3. if the refresh fails too, the session is over: the tokens are
 //      deleted and SignedOutError is thrown, so the app can sign you out
 //      with a message
+//   4. (M9, P2) gives up after API_TIMEOUT_MS, as a browser never did for
+//      you either: iOS would otherwise wait about a minute
 
 import { getApiUrl } from "@/api/config";
 import { clearTokens, loadTokens, saveTokens, type Tokens } from "@/auth/tokenStore";
@@ -28,6 +30,55 @@ export class ApiNotConfiguredError extends Error {
 }
 
 const NETWORK_ERROR = "Couldn't reach the API. Check that it's running and that your phone is on the same Wi-Fi.";
+
+/** How long any call to the API may take before it gives up (M9, P2, decision C). */
+export const API_TIMEOUT_MS = 15_000;
+
+/**
+ * Thrown when the API didn't answer within API_TIMEOUT_MS. Shown like any
+ * other "couldn't reach the API" (describeFetchError). The server may still
+ * have done it: votes and comments are safe to retry (V4, M7's submission
+ * key); submitting a request isn't (the README's known limitations).
+ */
+export class ApiTimeoutError extends Error {
+  constructor() {
+    super(NETWORK_ERROR);
+    this.name = "ApiTimeoutError";
+  }
+}
+
+/**
+ * fetch, but it gives up after API_TIMEOUT_MS. A race between the fetch and
+ * a timer, rather than only an abort signal, so it holds whatever fetch
+ * does with the signal. The abort still tells a real fetch to stop. A
+ * signal the caller passes still cancels it too.
+ */
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const callerSignal = init.signal;
+  if (callerSignal?.aborted) {
+    controller.abort();
+  } else {
+    callerSignal?.addEventListener("abort", () => controller.abort(), { once: true });
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new ApiTimeoutError());
+    }, API_TIMEOUT_MS);
+    // In Jest (Node), a pending timer would keep the test run alive after the
+    // last test; unref lets it end. React Native's timers have no unref.
+    (timer as { unref?: () => void }).unref?.();
+  });
+
+  try {
+    return await Promise.race([fetch(url, { ...init, signal: controller.signal }), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * The message for an error thrown before the API answered: no address
@@ -63,7 +114,7 @@ let refreshInFlight: Promise<Tokens | null> | null = null;
 async function refresh(refreshToken: string): Promise<Tokens | null> {
   refreshInFlight ??= (async () => {
     try {
-      const response = await fetch(`${baseUrl()}/auth/refresh`, {
+      const response = await fetchWithTimeout(`${baseUrl()}/auth/refresh`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refreshToken }),
@@ -102,7 +153,7 @@ export async function apiFetch(
   { anonymous = false }: ApiFetchOptions = {},
 ): Promise<Response> {
   const tokens = anonymous ? null : await loadTokens();
-  const response = await fetch(`${baseUrl()}${path}`, withJsonAndToken(init, tokens?.accessToken));
+  const response = await fetchWithTimeout(`${baseUrl()}${path}`, withJsonAndToken(init, tokens?.accessToken));
 
   // Not a 401, or a visitor (nothing to refresh): hand the answer back.
   if (response.status !== 401 || tokens === null) {
@@ -115,7 +166,7 @@ export async function apiFetch(
     await clearTokens();
     throw new SignedOutError();
   }
-  return fetch(`${baseUrl()}${path}`, withJsonAndToken(init, fresh.accessToken));
+  return fetchWithTimeout(`${baseUrl()}${path}`, withJsonAndToken(init, fresh.accessToken));
 }
 
 /**

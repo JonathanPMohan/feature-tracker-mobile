@@ -96,6 +96,20 @@ export function VoteButton({ requestId, voteCount, hasVoted, status }: Props) {
   const isOpen = activeStatuses.includes(status);
   const label = `▲ ${voteCount}`;
 
+  // M9, P1: only a visitor is offered "Sign in" (as M7's CommentBox). While
+  // saved tokens are still being checked, or the API couldn't be reached to
+  // check them, you may well be signed in: show the count, disabled.
+  if (state.status === "loading" || state.status === "unreachable") {
+    return (
+      <View style={styles.column}>
+        <View style={[styles.button, styles.disabled]} accessibilityLabel={`${voteCount} votes`}>
+          <Text style={styles.text}>{label}</Text>
+        </View>
+        {state.status === "unreachable" && <Text style={styles.note}>Can&apos;t reach the API</Text>}
+      </View>
+    );
+  }
+
   // A visitor: the button leads to sign in (old V2).
   if (state.status !== "signedIn") {
     return (

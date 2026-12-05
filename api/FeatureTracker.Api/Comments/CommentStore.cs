@@ -22,8 +22,14 @@ public enum AddOutcome
     /// <summary>The key was already used for a different comment: 409, nothing changed.</summary>
     KeyUsedElsewhere,
 
-    /// <summary>The request was deleted since step 2's lookup (before or just after the insert): 404.</summary>
+    /// <summary>The request was deleted since step 2's lookup: 404.</summary>
     RequestGone,
+
+    /// <summary>
+    /// M9, P9: a retry whose earlier comment an admin deleted between the
+    /// insert and the read-back: 409, "Your comment was removed."
+    /// </summary>
+    Removed,
 }
 
 /// <summary>
@@ -98,9 +104,10 @@ public sealed class CommentStore(AppDbContext db)
         // vanish: it isn't committed yet, so nobody else can delete it. But
         // on a repeat (inserted == 0) the earlier comment is committed, and
         // an admin may delete it in the gap (M8). The request is locked, so
-        // it still exists: the 404 below really means "your earlier comment
-        // was deleted". Deferred: see the M8 spec's "Deleted comments and
-        // their submission keys" (/code-review on PR #11, findings 3 and 4).
+        // it still exists: nothing to read back means the earlier comment
+        // was removed (M9, P9, decision D: 409, not "request gone").
+        // A retry that comes AFTER the delete finds no conflict and saves the
+        // comment again (201): decision D accepts that.
         var saved = await db.Comments
             .Where(c => c.AuthorId == authorId && c.SubmissionKey == input.SubmissionKey)
             .Select(c => new { c.RequestId, Item = new CommentItem(c.Id, c.Body, c.Author.DisplayName, c.CreatedAt) })
@@ -109,7 +116,7 @@ public sealed class CommentStore(AppDbContext db)
 
         if (saved is null)
         {
-            return (AddOutcome.RequestGone, null);
+            return (AddOutcome.Removed, null);
         }
 
         if (inserted == 1)
@@ -129,6 +136,10 @@ public static class CommentRefusals
     /// <summary>The 403 for a comment CanComment refused, with a message that says why.</summary>
     public static ProblemHttpResult Forbidden(string message) =>
         TypedResults.Problem(detail: message, statusCode: StatusCodes.Status403Forbidden);
+
+    /// <summary>M9, P9: the 409 for a retry whose earlier comment an admin deleted (M9's decision D).</summary>
+    public static ProblemHttpResult Removed() =>
+        TypedResults.Problem(detail: "Your comment was removed.", statusCode: StatusCodes.Status409Conflict);
 
     /// <summary>The 409 for a key already used for a different comment (decision D).</summary>
     public static ProblemHttpResult KeyUsedElsewhere() =>

@@ -1,4 +1,8 @@
+using System.Data.Common;
 using FeatureTracker.Api.Comments;
+using FeatureTracker.Api.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace FeatureTracker.Api.Tests.Integration;
@@ -213,5 +217,80 @@ public sealed class CommentStoreTests(PostgresFixture fixture)
         var result = await AddAsync(requestId, await CreateUserAsync(), "Too late", Guid.NewGuid());
 
         Assert.Equal((AddOutcome.RequestGone, (CommentItem?)null), result);
+    }
+
+    // ---------- M9, P9: a deleted comment's key (decision D) ----------
+
+    [Fact]
+    public async Task A_retry_whose_earlier_comment_is_deleted_mid_save_gets_Removed() // P9, PR #11's finding 4
+    {
+        // The gap is between two statements: the INSERT … ON CONFLICT (which
+        // finds the earlier comment) and the read-back. No lock can hold a
+        // delete there, so an EF Core interceptor runs the admin's delete
+        // just before the read-back's query, on its own connection.
+        var requestId = await CreateRequestAsync();
+        var author = await CreateUserAsync();
+        var key = Guid.NewGuid();
+        var (_, first) = await AddAsync(requestId, author, "Hello", key);
+
+        var deleteFirst = new BeforeCommentsQuery(() =>
+            Sql.ExecuteAsync(Db, $"DELETE FROM comments WHERE id = {first!.Id}"));
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql(Db)
+            .UseSnakeCaseNamingConvention()
+            .AddInterceptors(deleteFirst)
+            .Options);
+
+        var (outcome, comment) = await new CommentStore(db).AddAsync(requestId, author, new AddCommentInput("Hello", key));
+
+        // Before M9: RequestGone, a 404 "This request no longer exists"
+        // about a request that still exists.
+        Assert.True(deleteFirst.Ran); // the delete really landed in the gap
+        Assert.Equal(AddOutcome.Removed, outcome);
+        Assert.Null(comment);
+        Assert.Equal(0, await CommentsAsync(requestId)); // and nothing came back
+    }
+
+    [Fact]
+    public async Task A_retry_after_the_delete_saves_the_comment_again() // P9: decision D accepts this
+    {
+        // The key is free again once its comment is deleted, so the retry is
+        // a new comment (201). Harmless: the author could post it anew anyway.
+        // If this ever has to change, it needs a record of deleted keys
+        // (decision D's options 2 and 3).
+        var requestId = await CreateRequestAsync();
+        var author = await CreateUserAsync();
+        var key = Guid.NewGuid();
+        var (_, first) = await AddAsync(requestId, author, "Hello", key);
+        await Sql.ExecuteAsync(Db, $"DELETE FROM comments WHERE id = {first!.Id}");
+
+        var (outcome, _) = await AddAsync(requestId, author, "Hello", key);
+
+        Assert.Equal(AddOutcome.Created, outcome);
+        Assert.Equal(1, await CommentsAsync(requestId));
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/> once, just before the first query that
+    /// reads from <c>comments</c> (the read-back): an admin acting at that moment.
+    /// </summary>
+    private sealed class BeforeCommentsQuery(Func<Task> action) : DbCommandInterceptor
+    {
+        public bool Ran { get; private set; }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!Ran && command.CommandText.Contains("FROM comments", StringComparison.Ordinal))
+            {
+                Ran = true;
+                await action();
+            }
+
+            return result;
+        }
     }
 }

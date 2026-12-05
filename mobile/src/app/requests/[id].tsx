@@ -3,19 +3,24 @@
 // [id] in the file name is a dynamic segment, like app/requests/[id]/page.tsx
 // in Next.js: /requests/42 opens this screen with id "42".
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams } from "expo-router";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 
 import { fetchRequest } from "@/api/requests";
 import { useViewerKey } from "@/auth/useViewerKey";
 import { AdminControls } from "@/components/AdminControls";
 import { CommentBox } from "@/components/CommentBox";
-import { CommentThread } from "@/components/CommentThread";
+import { CommentThread, commentsKey } from "@/components/CommentThread";
 import { FormScreen } from "@/components/FormScreen";
+import { RefreshProblem } from "@/components/RefreshProblem";
+import { ScreenMessage } from "@/components/ScreenMessage";
 import { StatusBadge } from "@/components/StatusBadge";
 import { VoteButton } from "@/components/VoteButton";
 import { votes } from "@/format";
+
+// M9, P7: a crash on this screen shows a message, not a red screen.
+export { ErrorBoundary } from "@/components/ScreenErrorBoundary";
 
 export default function RequestScreen() {
   // Route parameters always arrive as strings.
@@ -24,6 +29,7 @@ export default function RequestScreen() {
   const validId = Number.isInteger(requestId) && requestId > 0;
 
   const viewer = useViewerKey();
+  const queryClient = useQueryClient();
 
   const query = useQuery({
     // M6: per viewer (V2a), since it says whether YOU voted.
@@ -32,22 +38,30 @@ export default function RequestScreen() {
     enabled: validId && viewer !== null, // "/requests/abc" never asks the API
   });
 
+  // M9, P6: say what happened, and lead back (an admin may have deleted it).
   if (!validId || query.data === null) {
-    return <Message text="This request doesn't exist." />;
+    return <ScreenMessage title="This request doesn't exist." detail="It may have been deleted." backToBoard />;
   }
   if (query.isPending) {
     return <ActivityIndicator style={styles.loading} />;
   }
-  if (query.isError) {
-    return <Message text="Couldn't load this request." onRetry={() => void query.refetch()} />;
+  // isLoadingError: it failed with nothing loaded yet. A refresh that fails
+  // after the page loaded (isRefetchError) keeps the page, with a note below.
+  if (query.isLoadingError) {
+    return <ScreenMessage title="Couldn't load this request." onRetry={() => void query.refetch()} />;
   }
 
   const request = query.data;
   // M7: FormScreen, not a plain ScrollView. The page now has a text box, so
   // it needs FormScreen's keyboard insets (and keeps the inset below iOS
   // 26's glass header it already had).
+  // M9, P4: pull to refresh, for the request and its comments.
+  const refresh = () =>
+    Promise.all([query.refetch(), queryClient.refetchQueries({ queryKey: commentsKey(request.id) })]);
+
   return (
-    <FormScreen>
+    <FormScreen onRefresh={refresh}>
+      {query.isRefetchError && <RefreshProblem onRetry={() => void query.refetch()} />}
       <Text accessibilityRole="header" style={styles.title}>
         {request.title}
       </Text>
@@ -85,27 +99,14 @@ export default function RequestScreen() {
   );
 }
 
-function Message({ text, onRetry }: { text: string; onRetry?: () => void }) {
-  return (
-    <View style={styles.message}>
-      <Text style={styles.metaText}>{text}</Text>
-      {onRetry ? (
-        <Pressable accessibilityRole="button" onPress={onRetry}>
-          <Text style={styles.link}>Retry</Text>
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  loading: { padding: 32 },
+  // M9: centered on the screen. At the top, it sat under iOS 26's glass
+  // header, out of sight: the page looked empty while it loaded.
+  loading: { flex: 1 },
   title: { fontSize: 24, fontWeight: "700" },
   meta: { flexDirection: "row", alignItems: "center", gap: 8 },
   metaText: { fontSize: 14, color: "#666" },
   vote: { alignItems: "flex-start" },
   description: { fontSize: 16, lineHeight: 22, marginTop: 8 },
   section: { fontSize: 18, fontWeight: "700", marginTop: 16 },
-  message: { padding: 32, alignItems: "center", gap: 8 },
-  link: { color: "#208AEF", fontSize: 15, fontWeight: "600" },
 });

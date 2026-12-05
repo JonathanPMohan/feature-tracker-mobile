@@ -78,6 +78,7 @@ public static class CommentEndpoints
             AddOutcome.Created => TypedResults.Created((string?)null, comment),
             AddOutcome.Repeated => TypedResults.Ok(comment),
             AddOutcome.KeyUsedElsewhere => CommentRefusals.KeyUsedElsewhere(),
+            AddOutcome.Removed => CommentRefusals.Removed(), // M9, P9
             _ => TypedResults.NotFound(), // RequestGone: deleted since step 2's lookup
         };
     }

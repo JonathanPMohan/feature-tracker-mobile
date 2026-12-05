@@ -331,3 +331,18 @@ test("with the API unreachable at startup, the box doesn't offer to sign in", as
   expect(await screen.findByText(/Can't reach the API right now/)).toBeTruthy();
   expect(screen.queryByText("Sign in to comment")).toBeNull();
 });
+
+// ---------- M9, P5: an empty thread invites the first comment ----------
+
+test.each([
+  ["a signed-in user", { signedIn: true }, true],
+  ["the demo", { me: { isDemo: true } }, false],
+  ["a visitor", { signedIn: false }, false],
+] as const)("an empty thread invites %s to start it: %p", async (_who, options, invited) => {
+  // Only someone who can post one is invited: the box below tells the demo
+  // and a visitor why they can't.
+  await pageWith({}, options);
+  await screen.findByText("No comments yet.");
+
+  expect(screen.queryByText("Start the conversation below.") !== null).toBe(invited);
+});
