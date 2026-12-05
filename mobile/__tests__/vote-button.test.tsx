@@ -3,6 +3,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react-native";
 
 import BoardScreen from "@/app/index";
+import { VoteButton } from "@/components/VoteButton";
 import { saveTokens } from "@/auth/tokenStore";
 
 import { fakeApi, respond, tokens, type FakeRequest } from "../test-utils/fakeApi";
@@ -169,6 +170,36 @@ test("a visitor's button leads to sign in", async () => {
   await fireEvent.press(await screen.findByLabelText("Sign in to vote"));
 
   expect(router.push).toHaveBeenCalledWith("/sign-in");
+});
+
+// ---------- M9, P1: "Sign in" only for someone signed out (PR #10, finding 3) ----------
+
+test("while saved tokens are being checked, the button shows the count and no sign-in", async () => {
+  // /me hasn't answered yet: you may well be signed in.
+  await saveTokens(tokens("access-1"));
+  fakeApi({ "GET /me": () => new Promise(() => {}) });
+  await renderWithProviders(<VoteButton requestId={7} voteCount={2} hasVoted={false} status="open" />);
+
+  expect(screen.getByLabelText("2 votes")).toBeTruthy();
+  expect(screen.queryByLabelText("Sign in to vote")).toBeNull();
+  expect(screen.queryByText("Can't reach the API")).toBeNull();
+});
+
+test("with the API unreachable at startup, the button doesn't offer to sign in", async () => {
+  // Tokens are saved, but /me couldn't be asked. Before M9, the button said
+  // "Sign in to vote" and opened the sign-in screen.
+  await saveTokens(tokens("access-1"));
+  fakeApi({
+    "GET /health": () => respond(200),
+    "GET /me": () => Promise.reject(new TypeError("Network request failed")),
+    "GET /requests?page=1": () => respond(200, { items: [row()], page: 1, hasMore: false }),
+  });
+  await renderWithProviders(<BoardScreen />);
+  await screen.findByText("Dark mode");
+
+  expect(await screen.findByText("Can't reach the API")).toBeTruthy();
+  expect(screen.getByLabelText("2 votes")).toBeTruthy();
+  expect(screen.queryByLabelText("Sign in to vote")).toBeNull();
 });
 
 // ---------- /code-review on PR #8 ----------

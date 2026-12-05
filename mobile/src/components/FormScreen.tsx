@@ -19,15 +19,42 @@
 //     a tap on a button while the keyboard is up presses the button,
 //     instead of only closing the keyboard.
 
-import type { ReactNode } from "react";
-import { ScrollView, StyleSheet } from "react-native";
+//
+// M9, P4: `onRefresh` adds pull to refresh (the request page). The forms
+// leave it out, and get none.
+
+import { useState, type ReactNode } from "react";
+import { RefreshControl, ScrollView, StyleSheet } from "react-native";
 
 export const FORM_SCREEN_TEST_ID = "form-screen";
 
-export function FormScreen({ children }: { children: ReactNode }) {
+type Props = {
+  children: ReactNode;
+  /** Pull to refresh: the spinner shows until the promise settles. */
+  onRefresh?: () => Promise<unknown>;
+};
+
+export function FormScreen({ children, onRefresh }: Props) {
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshControl =
+    onRefresh === undefined ? undefined : (
+      <RefreshControl
+        refreshing={refreshing}
+        onRefresh={async () => {
+          setRefreshing(true);
+          try {
+            await onRefresh();
+          } finally {
+            setRefreshing(false);
+          }
+        }}
+      />
+    );
+
   return (
     <ScrollView
       testID={FORM_SCREEN_TEST_ID}
+      refreshControl={refreshControl}
       contentInsetAdjustmentBehavior="automatic"
       automaticallyAdjustKeyboardInsets
       keyboardShouldPersistTaps="handled"

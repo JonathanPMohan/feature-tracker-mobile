@@ -13,6 +13,7 @@ import { deleteComment } from "@/api/admin";
 import { fetchComments, type CommentItem } from "@/api/comments";
 import { useAuth } from "@/auth/AuthContext";
 import { confirmDelete } from "@/components/confirmDelete";
+import { RefreshProblem } from "@/components/RefreshProblem";
 
 export function commentsKey(requestId: number) {
   return ["comments", requestId] as const;
@@ -24,7 +25,7 @@ export function CommentThread({ requestId }: { requestId: number }) {
   const [message, setMessage] = useState<string | undefined>();
   const query = useQuery({
     queryKey: commentsKey(requestId),
-    queryFn: () => fetchComments(requestId),
+    queryFn: ({ signal }) => fetchComments(requestId, signal),
   });
   const isAdmin = state.status === "signedIn" && state.user.role === "admin";
 
@@ -57,7 +58,9 @@ export function CommentThread({ requestId }: { requestId: number }) {
   if (query.isPending) {
     return <ActivityIndicator style={styles.loading} />;
   }
-  if (query.isError) {
+  // Only when nothing has loaded yet. A refresh that fails after the thread
+  // loaded keeps it, with a note (/code-review on PR #12, finding 1).
+  if (query.isLoadingError) {
     return (
       <View style={styles.row}>
         <Text style={styles.muted}>Couldn&apos;t load the comments.</Text>
@@ -69,12 +72,23 @@ export function CommentThread({ requestId }: { requestId: number }) {
   }
 
   const comments = query.data ?? [];
+  const refreshProblem = query.isRefetchError && <RefreshProblem onRetry={() => void query.refetch()} />;
   if (comments.length === 0) {
-    return <Text style={styles.muted}>No comments yet.</Text>;
+    // M9, P5: invite the first comment, but only someone who can post one
+    // (not a visitor, nor the demo: CommentBox below says why for them).
+    const canComment = state.status === "signedIn" && !state.user.isDemo;
+    return (
+      <View>
+        {refreshProblem}
+        <Text style={styles.muted}>No comments yet.</Text>
+        {canComment && <Text style={styles.muted}>Start the conversation below.</Text>}
+      </View>
+    );
   }
 
   return (
     <View style={styles.list}>
+      {refreshProblem}
       {message !== undefined && (
         <Text style={styles.problem} accessibilityRole="alert">
           {message}

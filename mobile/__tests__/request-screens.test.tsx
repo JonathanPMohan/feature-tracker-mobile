@@ -1,10 +1,11 @@
 // A request's page and the submit form (M5, S5, S7–S11).
 
-import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 
 import RequestScreen from "@/app/requests/[id]";
 import NewRequestScreen from "@/app/requests/new";
 import { saveTokens } from "@/auth/tokenStore";
+import { FORM_SCREEN_TEST_ID } from "@/components/FormScreen";
 
 import { fakeApi, respond, tokens } from "../test-utils/fakeApi";
 import { reset } from "../test-utils/secureStoreMock";
@@ -49,13 +50,118 @@ describe("a request's page", () => {
     expect(screen.getByText(/by Ann/)).toBeTruthy();
   });
 
-  test("a request that doesn't exist says so", async () => {
+  test("a request that doesn't exist says so, and leads back to the board", async () => {
+    // M9, P6: an admin may have deleted it since the board loaded.
     setParams({ id: "999" });
     fakeApi({ "GET /requests/999": () => respond(404) });
 
     await renderWithProviders(<RequestScreen />);
 
     expect(await screen.findByText("This request doesn't exist.")).toBeTruthy();
+    expect(screen.getByText("It may have been deleted.")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Back to the board"));
+    expect(router.dismissTo).toHaveBeenCalledWith("/");
+  });
+
+  test("pulling down refreshes the request and its comments", async () => {
+    // M9, P4: e.g. an admin changed the status, or someone commented.
+    setParams({ id: "7" });
+    let version = 0;
+    const api = fakeApi({
+      "GET /requests/7": () =>
+        respond(200, {
+          id: 7,
+          title: "Dark mode",
+          description: "Please",
+          status: version === 0 ? "open" : "planned",
+          voteCount: 1,
+          authorName: "Ann",
+          createdAt: "2026-11-30T10:00:00Z",
+          hasVoted: false,
+        }),
+      "GET /requests/7/comments": () =>
+        respond(200, { items: version === 0 ? [] : [{ id: 1, body: "New one", authorName: "Bob", createdAt: "2026-12-01T10:00:00Z" }] }),
+    });
+    await renderWithProviders(<RequestScreen />);
+    await screen.findByText("No comments yet.");
+
+    version = 1;
+    const refreshControl = screen.getByTestId(FORM_SCREEN_TEST_ID).props.refreshControl;
+    await act(() => refreshControl.props.onRefresh());
+
+    expect(await screen.findByText("Planned")).toBeTruthy();
+    expect(screen.getByText("New one")).toBeTruthy();
+    expect(api.calls.filter((c) => c.path === "/requests/7")).toHaveLength(2);
+    expect(api.calls.filter((c) => c.path === "/requests/7/comments")).toHaveLength(2);
+  });
+
+  test("a failed pull to refresh keeps the page and says it's from earlier", async () => {
+    // M9 (P2's check on the iPhone). Before, the whole page was replaced by
+    // "Couldn't load this request." even though it had loaded.
+    setParams({ id: "7" });
+    let apiIsUp = true;
+    fakeApi({
+      "GET /requests/7": () =>
+        apiIsUp
+          ? respond(200, {
+              id: 7,
+              title: "Dark mode",
+              description: "Please",
+              status: "open",
+              voteCount: 1,
+              authorName: "Ann",
+              createdAt: "2026-11-30T10:00:00Z",
+              hasVoted: false,
+            })
+          : Promise.reject(new TypeError("Network request failed")),
+      "GET /requests/7/comments": () => respond(200, { items: [] }),
+    });
+    await renderWithProviders(<RequestScreen />);
+    await screen.findByText("Dark mode");
+
+    apiIsUp = false;
+    await act(() => screen.getByTestId(FORM_SCREEN_TEST_ID).props.refreshControl.props.onRefresh());
+
+    expect(await screen.findByText("Couldn't refresh. Showing what was loaded earlier.")).toBeTruthy();
+    expect(screen.getByText("Dark mode")).toBeTruthy();
+    expect(screen.queryByText("Couldn't load this request.")).toBeNull();
+  });
+
+  test("the refresh note's Retry refreshes the comments too, as the pull did", async () => {
+    // /code-review on PR #12, finding 2: Retry used to refetch only the request.
+    setParams({ id: "7" });
+    let apiIsUp = true;
+    const down = () => Promise.reject(new TypeError("Network request failed"));
+    const api = fakeApi({
+      "GET /requests/7": () =>
+        apiIsUp
+          ? respond(200, {
+              id: 7,
+              title: "Dark mode",
+              description: "Please",
+              status: "open",
+              voteCount: 1,
+              authorName: "Ann",
+              createdAt: "2026-11-30T10:00:00Z",
+              hasVoted: false,
+            })
+          : down(),
+      "GET /requests/7/comments": () => (apiIsUp ? respond(200, { items: [] }) : down()),
+    });
+    await renderWithProviders(<RequestScreen />);
+    await screen.findByText("Dark mode");
+    apiIsUp = false;
+    await act(() => screen.getByTestId(FORM_SCREEN_TEST_ID).props.refreshControl.props.onRefresh());
+    await screen.findAllByText("Couldn't refresh. Showing what was loaded earlier.");
+    const before = (path: string) => api.calls.filter((c) => c.path === path).length;
+    const [requestCalls, commentCalls] = [before("/requests/7"), before("/requests/7/comments")];
+
+    apiIsUp = true;
+    await fireEvent.press(screen.getAllByText("Retry")[0]); // the page's note, at the top
+
+    await waitFor(() => expect(before("/requests/7/comments")).toBe(commentCalls + 1));
+    expect(before("/requests/7")).toBe(requestCalls + 1);
+    await waitFor(() => expect(screen.queryByText("Couldn't refresh. Showing what was loaded earlier.")).toBeNull());
   });
 
   test("an id that can't be one never asks the API", async () => {
@@ -171,4 +277,21 @@ describe("the submit form", () => {
 
     expect(await screen.findByText("Try again in 42 minutes.")).toBeTruthy();
   });
+});
+
+test("cancelling a request page's query really stops its fetch", async () => {
+  // /code-review on PR #12, finding 5: the query functions now pass
+  // TanStack Query's signal on, so cancelQueries (M8's deletes and status
+  // change) aborts the HTTP request instead of letting it run to the timeout.
+  setParams({ id: "7" });
+  const api = fakeApi({
+    "GET /requests/7": () => new Promise(() => {}), // still waiting
+  });
+  const { queryClient } = await renderWithProviders(<RequestScreen />);
+  await waitFor(() => expect(api.calls).toHaveLength(1));
+
+  await act(() => queryClient.cancelQueries({ queryKey: ["request", 7] }));
+
+  const init = api.fetchMock.mock.calls[0][1] as RequestInit;
+  expect(init.signal?.aborted).toBe(true);
 });

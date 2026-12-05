@@ -29,19 +29,22 @@ export const statusLabels: Record<RequestStatus, string> = {
 
 /** Thrown when the API answers with something the screen can't use. */
 export class ApiError extends Error {
-  constructor(status: number) {
+  constructor(readonly status: number) {
     super(`The API answered ${status}.`);
     this.name = "ApiError";
   }
 }
 
 /** GET /requests: one page of the board. */
-export async function fetchRequestPage(filter: StatusFilter, page: number): Promise<RequestPage> {
+// M9 (/code-review on PR #12, finding 5): each fetch takes TanStack Query's
+// AbortSignal, so cancelling a query (cancelQueries, leaving a screen)
+// really stops the request instead of letting it run to the timeout.
+export async function fetchRequestPage(filter: StatusFilter, page: number, signal?: AbortSignal): Promise<RequestPage> {
   const params = new URLSearchParams({ page: String(page) });
   if (filter !== "active") {
     params.set("status", filter); // no status means "active" (S4)
   }
-  const response = await apiFetch(`/requests?${params}`);
+  const response = await apiFetch(`/requests?${params}`, { signal });
   if (!response.ok) {
     throw new ApiError(response.status);
   }
@@ -49,8 +52,8 @@ export async function fetchRequestPage(filter: StatusFilter, page: number): Prom
 }
 
 /** GET /requests/{id}: one request, or null if there's no such request (S5). */
-export async function fetchRequest(id: number): Promise<RequestDetail | null> {
-  const response = await apiFetch(`/requests/${id}`);
+export async function fetchRequest(id: number, signal?: AbortSignal): Promise<RequestDetail | null> {
+  const response = await apiFetch(`/requests/${id}`, { signal });
   if (response.status === 404) {
     return null;
   }

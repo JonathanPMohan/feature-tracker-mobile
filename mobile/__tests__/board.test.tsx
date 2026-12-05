@@ -1,9 +1,10 @@
 // The board (M5, S1–S4 and decision A), with a fake API.
 
-import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 
 import { Pressable, Text } from "react-native";
 
+import { API_TIMEOUT_MS } from "@/api/client";
 import BoardScreen from "@/app/index";
 import { useAuth } from "@/auth/AuthContext";
 import { saveTokens } from "@/auth/tokenStore";
@@ -145,7 +146,7 @@ test("says so when there are no requests", async () => {
 
   await renderWithProviders(<BoardScreen />);
 
-  expect(await screen.findByText("No requests here yet.")).toBeTruthy();
+  expect(await screen.findByText("No active requests.")).toBeTruthy();
 });
 
 test("shows an error with Retry, and Retry loads the board", async () => {
@@ -167,7 +168,7 @@ test("a visitor sees no New request button", async () => {
   fakeApi({ ...health, "GET /requests?page=1": () => respond(200, page(1, [])) });
 
   await renderWithProviders(<BoardScreen />);
-  await screen.findByText("No requests here yet.");
+  await screen.findByText("No active requests.");
 
   expect(screen.queryByText("New request")).toBeNull();
   expect(screen.getByText("Sign in")).toBeTruthy(); // AuthStatus's link instead
@@ -239,4 +240,139 @@ test("the board is cached per user: the next person never sees the last one's vo
   expect(await screen.findByText(/Signed in as Bob/)).toBeTruthy();
   expect(await screen.findByLabelText("Vote")).toBeTruthy(); // Bob's own: not voted
   expect(screen.queryByLabelText("Remove your vote")).toBeNull();
+});
+
+// ---------- M9, P5: empty states say what's empty, and what to do next ----------
+
+test.each([
+  ["Open", "open", "No open requests."],
+  ["Planned", "planned", "Nothing planned yet."],
+  ["In progress", "in_progress", "Nothing in progress."],
+  ["Shipped", "shipped", "Nothing shipped yet."],
+  ["Declined", "declined", "Nothing declined."],
+  ["All", "all", "No requests yet."],
+])("an empty %s filter says so in its own words", async (label, status, text) => {
+  // Before M9, every filter said "No requests here yet.": an empty
+  // "Shipped" read like an empty board.
+  fakeApi({
+    ...health,
+    "GET /requests?page=1": () => respond(200, page(1, [])),
+    [`GET /requests?page=1&status=${status}`]: () => respond(200, page(1, [])),
+  });
+  await renderWithProviders(<BoardScreen />);
+  await screen.findByText("No active requests.");
+
+  await fireEvent.press(screen.getByText(label));
+
+  expect(await screen.findByText(text)).toBeTruthy();
+});
+
+test("an empty board offers a signed-in user to submit one", async () => {
+  await saveTokens(tokens("access-1"));
+  fakeApi({
+    ...health,
+    "GET /me": () => respond(200, { id: "u1", email: "ann@example.com", displayName: "Ann", role: "user", isDemo: false }),
+    "GET /requests?page=1": () => respond(200, page(1, [])),
+  });
+  await renderWithProviders(<BoardScreen />);
+
+  await fireEvent.press(await screen.findByText("Submit a request"));
+
+  expect(router.push).toHaveBeenCalledWith("/requests/new");
+  expect(screen.queryByText("Sign in to submit one")).toBeNull();
+});
+
+test("an empty board offers a visitor to sign in first", async () => {
+  fakeApi({ ...health, "GET /requests?page=1": () => respond(200, page(1, [])) });
+  await renderWithProviders(<BoardScreen />);
+
+  await fireEvent.press(await screen.findByText("Sign in to submit one"));
+
+  expect(router.push).toHaveBeenCalledWith("/sign-in");
+  expect(screen.queryByText("Submit a request")).toBeNull();
+});
+
+test("an empty status filter offers nothing to submit", async () => {
+  // A new request is always open, never shipped: "Submit" there would mislead.
+  fakeApi({ ...health, "GET /requests?page=1": () => respond(200, page(1, [])), "GET /requests?page=1&status=shipped": () => respond(200, page(1, [])) });
+  await renderWithProviders(<BoardScreen />);
+  await screen.findByText("No active requests.");
+
+  await fireEvent.press(screen.getByText("Shipped"));
+  await screen.findByText("Nothing shipped yet.");
+
+  expect(screen.queryByText("Sign in to submit one")).toBeNull();
+});
+
+// ---------- M9: a refresh that fails keeps the old list, and says so ----------
+
+test("a failed pull to refresh keeps the rows and says they're from earlier", async () => {
+  // Found on the iPhone (P2's check): the spinner stopped, and the old list
+  // looked current, with no message.
+  let apiIsUp = true;
+  fakeApi({
+    ...health,
+    "GET /requests?page=1": () =>
+      apiIsUp ? respond(200, page(1, [row(1, "Dark mode")])) : Promise.reject(new TypeError("Network request failed")),
+  });
+  await renderWithProviders(<BoardScreen />);
+  await screen.findByText("Dark mode");
+
+  apiIsUp = false;
+  await act(() => screen.getByTestId("board").props.onRefresh());
+
+  expect(await screen.findByText("Couldn't refresh. Showing what was loaded earlier.")).toBeTruthy();
+  expect(screen.getByText("Dark mode")).toBeTruthy(); // still there
+
+  apiIsUp = true;
+  await fireEvent.press(screen.getByText("Retry"));
+  await waitFor(() => expect(screen.queryByText("Couldn't refresh. Showing what was loaded earlier.")).toBeNull());
+});
+
+test("a pull to refresh the API never answers shows the message when the timeout passes", async () => {
+  // The iPhone's P2 check: Wi-Fi off, so the request hangs until the
+  // 15-second timeout. The message must appear then, on this screen.
+  let apiIsUp = true;
+  fakeApi({
+    ...health,
+    "GET /requests?page=1": () => (apiIsUp ? respond(200, page(1, [row(1, "Dark mode")])) : new Promise(() => {})),
+  });
+  await renderWithProviders(<BoardScreen />);
+  await screen.findByText("Dark mode");
+
+  jest.useFakeTimers();
+  try {
+    apiIsUp = false;
+    const pull = act(() => screen.getByTestId("board").props.onRefresh());
+    await act(() => jest.advanceTimersByTimeAsync(API_TIMEOUT_MS));
+    await pull;
+
+    expect(screen.getByText("Couldn't refresh. Showing what was loaded earlier.")).toBeTruthy();
+    expect(screen.getByTestId("board").props.refreshing).toBe(false); // the spinner stopped too
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("an empty filter whose refresh failed shows one message, not two", async () => {
+  // /code-review on PR #12, finding 4: the header said "Showing what was
+  // loaded earlier" above "Couldn't load requests.".
+  let apiIsUp = true;
+  fakeApi({
+    ...health,
+    "GET /requests?page=1": () => respond(200, page(1, [])),
+    "GET /requests?page=1&status=shipped": () =>
+      apiIsUp ? respond(200, page(1, [])) : Promise.reject(new TypeError("Network request failed")),
+  });
+  await renderWithProviders(<BoardScreen />);
+  await screen.findByText("No active requests.");
+  await fireEvent.press(screen.getByText("Shipped"));
+  await screen.findByText("Nothing shipped yet.");
+
+  apiIsUp = false;
+  await act(() => screen.getByTestId("board").props.onRefresh());
+
+  expect(await screen.findByText("Couldn't refresh. Showing what was loaded earlier.")).toBeTruthy();
+  expect(screen.getByText("Nothing shipped yet.")).toBeTruthy();
+  expect(screen.queryByText("Couldn't load requests.")).toBeNull();
 });

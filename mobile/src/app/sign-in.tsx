@@ -8,6 +8,9 @@ import { useAuth } from "@/auth/AuthContext";
 import { FormField } from "@/components/FormField";
 import { FormScreen } from "@/components/FormScreen";
 
+// M9, P7: a crash on this screen shows a message, not a red screen.
+export { ErrorBoundary } from "@/components/ScreenErrorBoundary";
+
 export default function SignInScreen() {
   const { signIn, signInAsDemo, state } = useAuth();
 

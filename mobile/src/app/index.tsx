@@ -15,9 +15,13 @@ import { useAuth } from "@/auth/AuthContext";
 import { useViewerKey } from "@/auth/useViewerKey";
 import { ApiStatus } from "@/components/ApiStatus";
 import { AuthStatus } from "@/components/AuthStatus";
+import { RefreshProblem } from "@/components/RefreshProblem";
 import { StatusBadge } from "@/components/StatusBadge";
 import { VoteButton } from "@/components/VoteButton";
 import { timeAgo } from "@/format";
+
+// M9, P7: a crash on this screen shows a message, not a red screen.
+export { TryAgainBoundary as ErrorBoundary } from "@/components/ScreenErrorBoundary";
 
 // The filter chips, in order. "Active" is the API's default (old decision A).
 const filters: { value: StatusFilter; label: string }[] = [
@@ -45,7 +49,7 @@ export default function BoardScreen() {
   const query = useInfiniteQuery({
     queryKey: ["requests", filter, viewer],
     enabled: viewer !== null, // wait for auth at startup: one fetch, as the right person
-    queryFn: ({ pageParam }) => fetchRequestPage(filter, pageParam),
+    queryFn: ({ pageParam, signal }) => fetchRequestPage(filter, pageParam, signal),
     initialPageParam: 1,
     // undefined means "no more pages": the list stops asking.
     getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
@@ -106,9 +110,10 @@ export default function BoardScreen() {
             </Pressable>
           ) : null}
           <FilterChips value={filter} onChange={setFilter} />
+          {query.isRefetchError && <RefreshProblem onRetry={() => void query.refetch()} />}
         </View>
       }
-      ListEmptyComponent={<EmptyState query={query} />}
+      ListEmptyComponent={<EmptyState query={query} filter={filter} />}
       ListFooterComponent={<Footer query={query} />}
     />
   );
@@ -183,11 +188,26 @@ function Footer({ query }: { query: UseInfiniteQueryResult<unknown> }) {
   return null;
 }
 
-function EmptyState({ query }: { query: UseInfiniteQueryResult<unknown> }) {
+// M9, P5: what an empty list says, per filter. A filter names itself, so an
+// empty "Shipped" doesn't read like an empty board.
+const emptyText: Record<StatusFilter, string> = {
+  active: "No active requests.",
+  all: "No requests yet.",
+  open: "No open requests.",
+  planned: "Nothing planned yet.",
+  in_progress: "Nothing in progress.",
+  shipped: "Nothing shipped yet.",
+  declined: "Nothing declined.",
+};
+
+function EmptyState({ query, filter }: { query: UseInfiniteQueryResult<unknown>; filter: StatusFilter }) {
+  const { state } = useAuth();
   if (query.isPending) {
     return <ActivityIndicator style={styles.footer} />;
   }
-  if (query.isError) {
+  // Only when nothing has loaded yet: a failed refresh of an empty list says
+  // so in the header instead (/code-review on PR #12, finding 4).
+  if (query.isLoadingError) {
     return (
       <View style={styles.empty}>
         <Text style={styles.problem}>Couldn&apos;t load requests.</Text>
@@ -197,7 +217,24 @@ function EmptyState({ query }: { query: UseInfiniteQueryResult<unknown> }) {
       </View>
     );
   }
-  return <Text style={[styles.empty, styles.metaText]}>No requests here yet.</Text>;
+  // Active and All are where a new request would show: offer to add one.
+  // (Not while auth is unsettled: you may well be signed in, P1.)
+  const invite = filter === "active" || filter === "all";
+  return (
+    <View style={styles.empty}>
+      <Text style={styles.metaText}>{emptyText[filter]}</Text>
+      {invite && state.status === "signedIn" && (
+        <Pressable accessibilityRole="button" onPress={() => router.push("/requests/new")}>
+          <Text style={styles.link}>Submit a request</Text>
+        </Pressable>
+      )}
+      {invite && state.status === "signedOut" && (
+        <Pressable accessibilityRole="button" onPress={() => router.push("/sign-in")}>
+          <Text style={styles.link}>Sign in to submit one</Text>
+        </Pressable>
+      )}
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
