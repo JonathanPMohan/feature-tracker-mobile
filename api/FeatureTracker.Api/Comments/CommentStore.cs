@@ -94,9 +94,13 @@ public sealed class CommentStore(AppDbContext db)
             ON CONFLICT (author_id, submission_key) DO NOTHING
             """);
 
-        // SingleOrDefault, not Single: with the request locked, the row can
-        // still vanish if an admin deletes that one comment (M8) in the gap.
-        // Then there's nothing to show: 404.
+        // SingleOrDefault, not Single. A row this call just inserted can't
+        // vanish: it isn't committed yet, so nobody else can delete it. But
+        // on a repeat (inserted == 0) the earlier comment is committed, and
+        // an admin may delete it in the gap (M8). The request is locked, so
+        // it still exists: the 404 below really means "your earlier comment
+        // was deleted". Deferred: see the M8 spec's "Deleted comments and
+        // their submission keys" (/code-review on PR #11, findings 3 and 4).
         var saved = await db.Comments
             .Where(c => c.AuthorId == authorId && c.SubmissionKey == input.SubmissionKey)
             .Select(c => new { c.RequestId, Item = new CommentItem(c.Id, c.Body, c.Author.DisplayName, c.CreatedAt) })

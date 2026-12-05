@@ -15,13 +15,9 @@ namespace FeatureTracker.Api.Tests.Integration;
 // vote or a comment through the real API. That request passes step 2 (the
 // change isn't committed, so it can't see it) and reaches step 5's
 // FOR SHARE lock, where it must WAIT. The test doesn't sleep and hope: it
-// watches Postgres's pg_stat_activity until a session is seen waiting on a
-// lock. Then it commits (or rolls back) and checks what the request did.
-//
-// The integration tests run one at a time (one collection), so the only
-// session waiting on a lock is ours.
-//
-// Until Jonathan's M8 pieces are written, these fail with "M8: Jonathan's…".
+// watches Postgres's pg_stat_activity until a session is seen waiting on
+// THAT connection's lock. Then it commits (or rolls back) and checks what the
+// request did.
 [Collection(PostgresCollection.Name)]
 public sealed class RequestLockTests(PostgresFixture fixture)
 {
@@ -78,15 +74,22 @@ public sealed class RequestLockTests(PostgresFixture fixture)
         return (connection, transaction);
     }
 
-    /// <summary>Waits until Postgres shows a session waiting on a lock: the request has reached FOR SHARE.</summary>
-    private async Task WaitUntilARequestIsWaitingAsync()
+    /// <summary>
+    /// Waits until Postgres shows a session blocked by <paramref name="holder"/>:
+    /// the API's request has reached FOR SHARE and is waiting for the admin.
+    /// <c>pg_blocking_pids(pid)</c> lists who a session is waiting for, so a
+    /// session left waiting by some other test can't satisfy this
+    /// (/code-review on PR #11).
+    /// </summary>
+    private async Task WaitUntilARequestIsWaitingAsync(NpgsqlConnection holder)
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);
         while (DateTime.UtcNow < deadline)
         {
-            var waiting = await Sql.ScalarAsync<long>(Db, """
+            var waiting = await Sql.ScalarAsync<long>(Db, $"""
                 SELECT count(*) FROM pg_stat_activity
-                WHERE datname = current_database() AND wait_event_type = 'Lock'
+                WHERE datname = current_database()
+                  AND {holder.ProcessID} = ANY(pg_blocking_pids(pid))
                 """);
             if (waiting > 0)
             {
@@ -110,7 +113,7 @@ public sealed class RequestLockTests(PostgresFixture fixture)
         await using var _ = admin;
 
         var vote = SendAsync(HttpMethod.Put, $"/requests/{requestId}/vote", token);
-        await WaitUntilARequestIsWaitingAsync();
+        await WaitUntilARequestIsWaitingAsync(admin);
         Assert.False(vote.IsCompleted); // still waiting for the admin
 
         await change.CommitAsync(); // the request is shipped now
@@ -132,7 +135,7 @@ public sealed class RequestLockTests(PostgresFixture fixture)
         await using var _ = admin;
 
         var vote = SendAsync(HttpMethod.Put, $"/requests/{requestId}/vote", token);
-        await WaitUntilARequestIsWaitingAsync();
+        await WaitUntilARequestIsWaitingAsync(admin);
         await change.RollbackAsync(); // still open
         using var response = await vote.WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -153,7 +156,7 @@ public sealed class RequestLockTests(PostgresFixture fixture)
         await using var _ = admin;
 
         var unvote = SendAsync(HttpMethod.Delete, $"/requests/{requestId}/vote", token);
-        await WaitUntilARequestIsWaitingAsync();
+        await WaitUntilARequestIsWaitingAsync(admin);
         await deletion.CommitAsync();
         using var response = await unvote.WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -170,7 +173,7 @@ public sealed class RequestLockTests(PostgresFixture fixture)
 
         var comment = SendAsync(HttpMethod.Post, $"/requests/{requestId}/comments", token,
             new { body = "Just in time?", submissionKey = Guid.NewGuid().ToString() });
-        await WaitUntilARequestIsWaitingAsync();
+        await WaitUntilARequestIsWaitingAsync(admin);
         await deletion.CommitAsync();
         using var response = await comment.WaitAsync(TimeSpan.FromSeconds(10));
 

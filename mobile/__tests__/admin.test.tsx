@@ -73,7 +73,7 @@ async function pageAs(who: "admin" | "user" | "demo" | "visitor", routes: Parame
   });
   const result = await renderWithProviders(<RequestScreen />);
   await screen.findByText("Useful");
-  return Object.assign(api, { queryClient: result.queryClient });
+  return Object.assign(api, { queryClient: result.queryClient, rerender: result.rerender });
 }
 
 const calls = (api: { calls: FakeRequest[] }, method: string, path: string) =>
@@ -139,7 +139,12 @@ test("Delete request asks first, then deletes and goes back to the board", async
   await waitFor(() => expect(router.dismissTo).toHaveBeenCalledWith("/"));
   expect(dialogs).toEqual(["Delete this request?"]); // A6: asked first
   expect(calls(api, "DELETE", "/requests/7")).toHaveLength(1);
-  expect(api.queryClient.getQueryData(["comments", 7])).toBeUndefined(); // forgotten
+  // Finding 1 (/code-review on PR #11): the page's queries are marked stale,
+  // not removed, so nothing fetches the deleted id while the screen leaves.
+  expect(api.queryClient.getQueryState(["comments", 7])?.isInvalidated).toBe(true);
+  await api.rerender(<RequestScreen />); // as a re-render during the animation would
+  expect(calls(api, "GET", "/requests/7")).toHaveLength(1);
+  expect(calls(api, "GET", "/requests/7/comments")).toHaveLength(1);
 });
 
 test("Cancel deletes nothing", async () => {
@@ -162,6 +167,68 @@ test("a request another admin already deleted counts as deleted", async () => {
   await fireEvent.press(screen.getByLabelText("Delete request"));
 
   await waitFor(() => expect(router.dismissTo).toHaveBeenCalledWith("/"));
+});
+
+// ---------- Finding 2 (/code-review on PR #11): a reload that lands late ----------
+
+// A GET answered before the change, released only after it: what a refetch
+// on focus could do. `release` lets the test answer it when it chooses.
+function held() {
+  let release!: (r: ReturnType<typeof respond>) => void;
+  const promise = new Promise<ReturnType<typeof respond>>((resolve) => (release = resolve));
+  return { promise, release };
+}
+
+test("a thread reload from before a delete can't bring the comment back", async () => {
+  const late = held();
+  let loads = 0;
+  const api = await pageAs("admin", {
+    "GET /requests/7/comments": () => {
+      loads += 1;
+      if (loads === 1) return respond(200, { items: [comment(1, "Spam!"), comment(2, "Useful")] });
+      if (loads === 2) return late.promise; // started before the delete
+      return respond(200, { items: [comment(2, "Useful")] });
+    },
+    "DELETE /comments/1": () => respond(204),
+  });
+
+  try {
+    void api.queryClient.invalidateQueries({ queryKey: ["comments", 7] }); // the reload starts
+    await waitFor(() => expect(loads).toBe(2));
+    await fireEvent.press(screen.getAllByText("Delete")[0]);
+    await waitFor(() => expect(screen.queryByText("Spam!")).toBeNull());
+  } finally {
+    late.release(respond(200, { items: [comment(1, "Spam!"), comment(2, "Useful")] })); // the old list
+  }
+
+  await waitFor(() => expect(loads).toBeGreaterThanOrEqual(3)); // reloaded after the delete
+  expect(screen.queryByText("Spam!")).toBeNull();
+  expect(screen.getByText("Useful")).toBeTruthy();
+});
+
+test("a page reload from before a status change can't bring the old status back", async () => {
+  const late = held();
+  let loads = 0;
+  const api = await pageAs("admin", {
+    "GET /requests/7": () => {
+      loads += 1;
+      return loads === 1 ? respond(200, request()) : late.promise;
+    },
+    "PATCH /requests/7/status": () => respond(200, request({ status: "shipped" })),
+  });
+
+  try {
+    void api.queryClient.invalidateQueries({ queryKey: ["request", 7] }); // the reload starts
+    await waitFor(() => expect(loads).toBe(2));
+    await fireEvent.press(screen.getByLabelText("Set status: Shipped"));
+    await screen.findByText("Voting closed");
+  } finally {
+    late.release(respond(200, request())); // still "open" in this old answer
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, 50)); // let a late answer land, if it could
+  expect(screen.getByLabelText("Set status: Shipped").props.accessibilityState.checked).toBe(true);
+  expect(screen.getByText("Voting closed")).toBeTruthy();
 });
 
 // ---------- A5: deleting a comment ----------

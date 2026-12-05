@@ -41,8 +41,12 @@ export function AdminControls({ request }: { request: RequestDetail }) {
       return;
     }
     // Show the API's answer at once: the badge, and the vote button frozen
-    // or reopened with it (decision A).
-    queryClient.setQueryData(["request", request.id, viewer], result.value);
+    // or reopened with it (decision A). Cancel a reload of this page first:
+    // answered before the change, it would bring the old status back
+    // (/code-review on PR #11, finding 2).
+    const key = ["request", request.id, viewer];
+    await queryClient.cancelQueries({ queryKey: key, exact: true });
+    queryClient.setQueryData(key, result.value);
     // Every board list may now show it under another filter, and other
     // accounts' copies of this page are out of date: mark them stale.
     void queryClient.invalidateQueries({ queryKey: ["requests"] });
@@ -71,11 +75,20 @@ export function AdminControls({ request }: { request: RequestDetail }) {
       }
       return;
     }
-    // Gone (or already gone: decision E). Forget its page and comments,
-    // mark the board stale, and go back to it (A4). `busy` stays true: this
-    // screen is leaving.
-    queryClient.removeQueries({ queryKey: ["request", request.id] });
-    queryClient.removeQueries({ queryKey: commentsKey(request.id) });
+    // Gone (or already gone: decision E). Mark the board stale and go back
+    // to it (A4). `busy` stays true: this screen is leaving.
+    //
+    // This page's own queries are NOT removed: this screen still watches
+    // them while it animates away, and a re-render would rebuild a removed
+    // one and fetch the deleted id ("This request doesn't exist." flashes).
+    // Stop any fetch in flight and mark them stale without refetching; the
+    // cache drops them a few minutes after the screen closes
+    // (/code-review on PR #11, finding 1).
+    const pageKeys = [["request", request.id], commentsKey(request.id)];
+    await Promise.all(pageKeys.map((queryKey) => queryClient.cancelQueries({ queryKey })));
+    await Promise.all(
+      pageKeys.map((queryKey) => queryClient.invalidateQueries({ queryKey, refetchType: "none" })),
+    );
     void queryClient.invalidateQueries({ queryKey: ["requests"] });
     router.dismissTo("/");
   }

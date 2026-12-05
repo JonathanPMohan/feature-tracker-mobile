@@ -77,8 +77,17 @@ I'd pick **option 1**: it keeps M5's rate limiter and M6's step 2 exactly as the
 
 Both were waiting for something that can delete. With the lock, both close the same way:
 
-- **A11 (votes):** `SetVoteAsync`'s `FOR SHARE` finds no row once the request is deleted, so an unvote gets 404, like a vote. A deletion that comes first waits for the votes holding the lock. The foreign-key catch also checks the constraint's name, as M7's does.
+- **A11 (votes):** `SetVoteAsync`'s `FOR SHARE` finds no row once the request is deleted, so an unvote gets 404, like a vote. A deletion that comes first waits for the votes holding the lock. The foreign-key catch is gone from both stores: with the request locked, the insert can't hit a missing request.
 - **A12 (comments):** `CommentStore.AddAsync` takes the same `FOR SHARE` lock before its insert and read-back, so the request can't be deleted between them. The test holds a `DELETE` uncommitted on a second connection, sends a comment that waits, commits, and expects 404.
+
+### Deleted comments and their submission keys (deferred, /code-review on PR #11)
+
+Deleting a comment also frees its submission key, which M7 never had to think about:
+
+- **A retry brings it back.** The author's response is lost, so the app keeps the key (C13). An admin deletes the comment. The retry finds no row with that key, inserts it again, and gets 201. That's no worse than posting a new comment, so it doesn't get around moderation.
+- **A repeat finds nothing to read back.** The retry's `ON CONFLICT` sees the earlier comment, an admin deletes it before the read-back, and the answer is 404. The app shows "This request no longer exists." for a request that still exists.
+
+Both are the same question: should a key whose comment was deleted be refused, with a tombstone or a soft delete? The answer belongs in a later spec, not M8.
 
 ## Who writes what
 

@@ -7,8 +7,7 @@ namespace FeatureTracker.Api.Tests.Integration;
 
 // The admin endpoints as an admin uses them (A3, A4, A7, A9, A10, and
 // decision A's frozen and reopened votes). Who is REFUSED is in Jonathan's
-// AdminRefusalTests. Until his M8 pieces are written, these fail with
-// "M8: Jonathan's…".
+// AdminRefusalTests.
 [Collection(PostgresCollection.Name)]
 public sealed class AdminEndpointTests(PostgresFixture fixture)
 {

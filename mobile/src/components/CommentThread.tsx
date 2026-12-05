@@ -42,9 +42,16 @@ export function CommentThread({ requestId }: { requestId: number }) {
       return;
     }
     // Gone (or already gone: decision E). Only this one leaves the thread (A5).
-    queryClient.setQueryData<CommentItem[] | null>(commentsKey(requestId), (comments) =>
-      comments?.filter((c) => c.id !== comment.id),
-    );
+    // A reload already running may have been answered before the delete, and
+    // would put the comment back: cancel it first, and if one was running,
+    // reload afterwards (as CommentBox does; /code-review on PR #11, finding 2).
+    const key = commentsKey(requestId);
+    const reloading = queryClient.isFetching({ queryKey: key }) > 0;
+    await queryClient.cancelQueries({ queryKey: key });
+    queryClient.setQueryData<CommentItem[] | null>(key, (comments) => comments?.filter((c) => c.id !== comment.id));
+    if (reloading) {
+      void queryClient.invalidateQueries({ queryKey: key });
+    }
   }
 
   if (query.isPending) {
