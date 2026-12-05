@@ -21,12 +21,14 @@ export async function renderWithProviders(ui: ReactElement) {
     },
   });
 
-  const result = await render(
+  const wrap = (screen: ReactElement) => (
     <QueryClientProvider client={queryClient}>
-      <AuthProvider>{ui}</AuthProvider>
-    </QueryClientProvider>,
+      <AuthProvider>{screen}</AuthProvider>
+    </QueryClientProvider>
   );
+  const result = await render(wrap(ui));
 
-  // The client too, so a test can check what was invalidated.
-  return { ...result, queryClient };
+  // The client too, so a test can check what was invalidated. `rerender`
+  // keeps the providers (and their state): RNTL's own would drop them.
+  return { ...result, rerender: (next: ReactElement) => result.rerender(wrap(next)), queryClient };
 }

@@ -17,6 +17,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FeatureTracker.Api;
+using FeatureTracker.Api.Admin;
 using FeatureTracker.Api.Auth;
 using FeatureTracker.Api.Commands;
 using FeatureTracker.Api.Comments;
@@ -158,6 +159,7 @@ builder.Services.AddScoped<RateLimiter>();
 builder.Services.AddScoped<RequestQueries>();
 builder.Services.AddScoped<VoteStore>(); // M6
 builder.Services.AddScoped<CommentStore>(); // M7
+builder.Services.AddScoped<AdminStore>(); // M8
 
 // OpenAPI: the API describes its own endpoints and types (served at
 // /openapi/v1.json, and written to api/openapi/ on every build). The app's
@@ -210,6 +212,7 @@ app.MapSubmitRequestEndpoint();
 // M6: PUT and DELETE /requests/{id}/vote.
 app.MapVoteEndpoints();
 app.MapCommentEndpoints(); // M7
+app.MapAdminEndpoints(); // M8
 
 // GET /openapi/v1.json: the API's description, as JSON.
 app.MapOpenApi();

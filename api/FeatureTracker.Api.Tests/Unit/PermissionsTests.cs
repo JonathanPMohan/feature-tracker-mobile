@@ -119,4 +119,45 @@ public class PermissionsTests
     {
         Assert.False(Permissions.CanComment(new AppUser { IsDemo = true }));
     }
+
+    // The M8 admin checks (decision C: one per action). They answer the
+    // same today; each is still tested on its own, so when one changes
+    // (say, authors deleting their own comments) the others stay pinned.
+
+    public static TheoryData<string> AdminChecks => new() { "CanChangeStatus", "CanDeleteRequest", "CanDeleteComment" };
+
+    private static bool Ask(string check, AppUser? user) => check switch
+    {
+        "CanChangeStatus" => Permissions.CanChangeStatus(user),
+        "CanDeleteRequest" => Permissions.CanDeleteRequest(user),
+        _ => Permissions.CanDeleteComment(user),
+    };
+
+    [Theory]
+    [MemberData(nameof(AdminChecks))]
+    public void A_visitor_cant_do_admin_actions(string check) // A2
+    {
+        Assert.False(Ask(check, null));
+    }
+
+    [Theory]
+    [MemberData(nameof(AdminChecks))]
+    public void A_user_cant_do_admin_actions(string check) // A2
+    {
+        Assert.False(Ask(check, new AppUser { Role = UserRole.User }));
+    }
+
+    [Theory]
+    [MemberData(nameof(AdminChecks))]
+    public void The_demo_cant_do_admin_actions(string check) // A2
+    {
+        Assert.False(Ask(check, new AppUser { IsDemo = true }));
+    }
+
+    [Theory]
+    [MemberData(nameof(AdminChecks))]
+    public void An_admin_can_do_admin_actions(string check) // A2
+    {
+        Assert.True(Ask(check, new AppUser { Role = UserRole.Admin }));
+    }
 }

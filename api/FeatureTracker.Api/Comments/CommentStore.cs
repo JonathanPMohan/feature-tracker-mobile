@@ -1,7 +1,6 @@
 using FeatureTracker.Api.Data;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 
 namespace FeatureTracker.Api.Comments;
 
@@ -79,36 +78,35 @@ public sealed class CommentStore(AppDbContext db)
     /// </remarks>
     public async Task<(AddOutcome Outcome, CommentItem? Comment)> AddAsync(int requestId, string authorId, AddCommentInput input)
     {
-        int inserted;
-        try
+        // M8 (A12): the request's row is locked FOR SHARE until the end, so
+        // it can't be deleted between the insert and the read-back below.
+        // Before M8, that gap was PR #10's finding 2. A deletion that came
+        // first means no row here: the request is gone (404).
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        if (await db.LockRequestForShareAsync(requestId) is null)
         {
-            inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO comments (request_id, author_id, body, submission_key)
-                VALUES ({requestId}, {authorId}, {input.Body}, {input.SubmissionKey})
-                ON CONFLICT (author_id, submission_key) DO NOTHING
-                """);
-        }
-        catch (PostgresException e) when (e is
-        {
-            SqlState: PostgresErrorCodes.ForeignKeyViolation,
-            ConstraintName: "fk_comments_feature_requests_request_id",
-        })
-        {
-            // Deleted between step 2's lookup and this insert (admins can
-            // delete requests from M8). Only THIS constraint means that: a
-            // missing author would be a different bug, and should surface as
-            // one (/code-review on PR #8, finding 6).
             return (AddOutcome.RequestGone, null);
         }
 
-        // SingleOrDefault, not Single: the row can vanish between the insert
-        // and this read, if its request (or, from M8, the comment itself) is
-        // deleted in that gap. That's "the request is gone", not a 500
-        // (/code-review on PR #10, finding 2).
+        var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO comments (request_id, author_id, body, submission_key)
+            VALUES ({requestId}, {authorId}, {input.Body}, {input.SubmissionKey})
+            ON CONFLICT (author_id, submission_key) DO NOTHING
+            """);
+
+        // SingleOrDefault, not Single. A row this call just inserted can't
+        // vanish: it isn't committed yet, so nobody else can delete it. But
+        // on a repeat (inserted == 0) the earlier comment is committed, and
+        // an admin may delete it in the gap (M8). The request is locked, so
+        // it still exists: the 404 below really means "your earlier comment
+        // was deleted". Deferred: see the M8 spec's "Deleted comments and
+        // their submission keys" (/code-review on PR #11, findings 3 and 4).
         var saved = await db.Comments
             .Where(c => c.AuthorId == authorId && c.SubmissionKey == input.SubmissionKey)
             .Select(c => new { c.RequestId, Item = new CommentItem(c.Id, c.Body, c.Author.DisplayName, c.CreatedAt) })
             .SingleOrDefaultAsync();
+        await transaction.CommitAsync();
+
         if (saved is null)
         {
             return (AddOutcome.RequestGone, null);
